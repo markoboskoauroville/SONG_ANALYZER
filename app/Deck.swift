@@ -44,7 +44,17 @@ enum DJ {
         if PaletteStore.shared.active.useDjayColours, let c = s.colour, let v = UInt32(c.trimmingCharacters(in: CharacterSet(charactersIn: "# ")), radix: 16) { return hex(v) }
         return dark(base(s))
     }
-    static func chipText(_ s: Sec) -> Color { light(base(s)) }
+    static func chipText(_ s: Sec) -> Color {
+        // v9: a tag colour read off djay can be too light for the pale text: then white or black, whichever reads better
+        func lum(_ c: Color) -> Double {
+            let n = NSColor(c).usingColorSpace(.sRGB) ?? .gray
+            func f(_ v: CGFloat) -> Double { v <= 0.04 ? Double(v) / 12.92 : pow((Double(v) + 0.055) / 1.055, 2.4) }
+            return 0.2126 * f(n.redComponent) + 0.7152 * f(n.greenComponent) + 0.0722 * f(n.blueComponent)
+        }
+        let bg = lum(chipBg(s)), pale = light(base(s)), fg = lum(pale)
+        if (max(bg, fg) + 0.05) / (min(bg, fg) + 0.05) >= 4.5 { return pale }
+        return 1.05 / (bg + 0.05) >= 4.5 ? .white : .black
+    }
     static func dark(_ c: Color) -> Color { let (h, sat, b) = c.hsb; return Color(hue: h, saturation: min(1, sat * 0.8), brightness: max(0.12, b * 0.24)) }
     static func light(_ c: Color) -> Color { let (h, sat, _) = c.hsb; return Color(hue: h, saturation: sat * 0.7, brightness: sat < 0.08 ? 0.82 : 1.0) }
     static func textOn(_ c: Color) -> Color { light(c) }

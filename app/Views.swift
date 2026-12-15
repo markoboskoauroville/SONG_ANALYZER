@@ -188,7 +188,8 @@ struct OursPanel: View {
     var body: some View {
         HStack(spacing: 0) {
             if m.showSongs { SongList(m: m).frame(width: 290) }
-            VStack(spacing: 0) {
+            // v9: a window too low for everything scrolls; before, the section bar was cut off at the top
+            GeometryReader { g in ScrollView(.vertical) { VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Text("SongAnalyzer").font(ui(16, .bold)).foregroundColor(C.text)
                     Text("OURS").font(mono(11, .bold)).foregroundColor(C.dim)
@@ -224,7 +225,7 @@ struct OursPanel: View {
                 TransportRow(m: m, clock: clock).padding(.horizontal, 10).padding(.top, 8)
                 KeyCheckRow(m: m).padding(.horizontal, 10).padding(.top, 6)
                 CuesRow(m: m, clock: clock).padding(.horizontal, 10).padding(.vertical, 6)
-            }
+            }.frame(width: g.size.width).frame(minHeight: g.size.height) } }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SkinPage())
