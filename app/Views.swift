@@ -66,7 +66,7 @@ struct TopBar: View {
             Text("v\(VERSION)").font(mono(11)).foregroundColor(C.dim)
             BenchButton(label: "OPEN", color: C.accent) { m.openPanel() }
             BenchButton(label: "SONGS", on: m.showSongs, color: C.accent) { m.showSongs.toggle() }
-            BenchButton(label: "HISTORY", color: C.accent) { HistoryWindow.shared.toggle() }.help("History ⌘Y: every song opened, as decks")
+            BenchButton(label: "LIBRARY", color: C.accent) { HistoryWindow.shared.toggle() }.help("Library and History ⌘Y: every song opened, the attached folders, as decks or a table")
             Spacer(minLength: 8)
             ForEach(["DESK", "COMPARE", "VERDICTS"], id: \.self) { t in
                 BenchButton(label: t, on: m.tab == t, color: C.accent) { m.tab = t }

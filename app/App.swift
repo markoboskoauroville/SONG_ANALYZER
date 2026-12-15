@@ -7,7 +7,7 @@
 import AppKit
 import SwiftUI
 
-let VERSION = 3
+let VERSION = 4
 let APP_NAME = "SongAnalyzer (Mantra)"
 
 @main
@@ -100,7 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let fileMenu = NSMenu(title: "File")
         let open = NSMenuItem(title: "Open Song…", action: #selector(openSong), keyEquivalent: "o")
         open.target = self; fileMenu.addItem(open)
-        let hist = NSMenuItem(title: "History", action: #selector(showHistory), keyEquivalent: "y")
+        let hist = NSMenuItem(title: "Library and History", action: #selector(showHistory), keyEquivalent: "y")
         hist.target = self; fileMenu.addItem(hist)
         fileItem.submenu = fileMenu
         let editItem = NSMenuItem(); main.addItem(editItem)

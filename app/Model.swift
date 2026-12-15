@@ -175,6 +175,12 @@ final class AppModel: ObservableObject {
         case "cue": addCue()
         case "history": if v == "off" { HistoryWindow.shared.window?.orderOut(nil) } else { HistoryWindow.shared.show() }
         case "preview": previewToggle((v as NSString).expandingTildeInPath)
+        case "lib": if v.hasPrefix("add:") { LibraryStore.shared.add(URL(fileURLWithPath: (String(v.dropFirst(4)) as NSString).expandingTildeInPath)) }
+                    else if v.hasPrefix("select:") { LibraryModel.shared.source = (String(v.dropFirst(7)) as NSString).expandingTildeInPath }
+        case "view": LibraryModel.shared.view = v
+        case "next": queueStep(1)
+        case "prev": queueStep(-1)
+        case "stopall": stopQueue()
         default: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.writeState() }
@@ -189,7 +195,7 @@ final class AppModel: ObservableObject {
             "key_heard_camelot": checkKey?.camelot ?? "", "tab": tab, "wave": waveMode, "zoom_s": zoomSpan,
             "sections_djay": song?.sections.count ?? 0, "waveform": song?.waveSource ?? "", "sidecar": song?.sidecarPath ?? NSNull(),
             "mirror": mirror.status, "mirror_permitted": mirror.permitted, "has_load": hasLoad, "djay_busy": djayBusy,
-            "verdict": song.flatMap { store.notes[$0.audioPath]?.verdict?.verdict } ?? NSNull(), "user_cues": userCues.count, "player_path": playerPath ?? NSNull(), "history": HistoryStore.shared.entries.count,
+            "verdict": song.flatMap { store.notes[$0.audioPath]?.verdict?.verdict } ?? NSNull(), "user_cues": userCues.count, "player_path": playerPath ?? NSNull(), "history": HistoryStore.shared.entries.count, "queue": queue.count, "queue_index": queueIndex, "lib_source": LibraryModel.shared.source, "lib_rows": LibraryModel.shared.all.count, "lib_view": LibraryModel.shared.view,
         ]
         if let d = try? JSONSerialization.data(withJSONObject: st, options: [.prettyPrinted, .sortedKeys]) {
             try? d.write(to: store.file.deletingLastPathComponent().appendingPathComponent("state.json"), options: .atomic)
@@ -206,7 +212,10 @@ final class AppModel: ObservableObject {
         }
         if player.playing {
             if mainInPlayer, loopOn, let a = regionA, let b = regionB, b > a, p >= b - 0.005 { player.play(from: a) }
-            else if p >= player.duration - 0.02, player.duration > 0 { player.pause(); player.seek(0); if mainInPlayer { clock.pos = 0 } else { previewClock.pos = 0 } }
+            else if p >= player.duration - 0.02, player.duration > 0 {
+                player.pause(); player.seek(0)
+                if mainInPlayer { clock.pos = 0 } else { previewClock.pos = 0; if !queue.isEmpty { queueStep(1) } }
+            }
         }
         if playing != player.playing { playing = player.playing }
     }
@@ -222,6 +231,7 @@ final class AppModel: ObservableObject {
     func togglePlay() { (player.playing && mainInPlayer) ? pause() : play() }
     func play() {
         guard song != nil else { return }
+        if !queue.isEmpty { queue = [] }
         ensureMain()
         if loopOn, let a = regionA, let b = regionB, (clock.pos < a || clock.pos >= b) { player.play(from: a) } else { player.play() }
         playing = true
@@ -234,7 +244,40 @@ final class AppModel: ObservableObject {
     }
 
     // ------------------------------------------------------------ History rows: the same ONE player
-    func previewToggle(_ path: String) {
+    /// PLAY ALL: the list in the order of the view, one song after the other (v4)
+    @Published var queue: [String] = []
+    @Published var queueIndex = 0
+    func playAll(_ paths: [String]) {
+        let q = paths.filter { FileManager.default.fileExists(atPath: $0) }
+        guard !q.isEmpty else { return }
+        queue = q; queueIndex = 0
+        log("PLAY ALL: \(q.count) songs in the order of the view", "MARKO")
+        startPreview(q[0])
+    }
+    func queueStep(_ d: Int) {
+        guard !queue.isEmpty else { return }
+        let i = queueIndex + d
+        guard i >= 0, i < queue.count else { if i >= queue.count { stopQueue() }; return }
+        queueIndex = i
+        startPreview(queue[i])
+    }
+    func stopQueue() { if !queue.isEmpty { log("PLAY ALL stopped", "MARKO") }; queue = []; queueIndex = 0; if !mainInPlayer { player.pause(); playing = false } }
+
+    /// PLAY on a History row (queue: nil = this song alone, the PLAY ALL list ends)
+    func previewToggle(_ path: String, queue q: [String]? = nil) {
+        if q == nil, !queue.isEmpty { if let i = queue.firstIndex(of: path) { queueIndex = i } else { queue = [] } }
+        previewToggleInner(path)
+    }
+    private func startPreview(_ path: String) {
+        if mainInPlayer { mainPausedAt = player.position }
+        player.stop()
+        droneOn = false
+        do { try player.load(URL(fileURLWithPath: path)); playerPath = path } catch { log("cannot play: \(error.localizedDescription)", "ERROR"); queueStep(1); return }
+        previewClock.pos = 0
+        player.play(from: 0); playing = true
+        log("playing \(queue.isEmpty ? "" : "\(queueIndex + 1) of \(queue.count): ")\((path as NSString).lastPathComponent)", "MARKO")
+    }
+    private func previewToggleInner(_ path: String) {
         if playerPath == path, player.playing { player.pause(); playing = false; return }
         if playerPath == path { player.play(); playing = true; return }
         if mainInPlayer { mainPausedAt = player.position }

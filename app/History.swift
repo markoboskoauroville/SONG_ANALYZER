@@ -58,6 +58,14 @@ final class HistoryStore: ObservableObject {
         save()
     }
 
+    /// analysed by "Analyze" in the library: into History without counting it as opened
+    func recordAnalysed(_ s: SongData) {
+        if entries[s.audioPath] != nil { var e = entries[s.audioPath]!; e.bpm = s.bpm; e.key = s.key?.name; e.camelot = s.key?.camelot; e.djaySections = s.sections.count; entries[s.audioPath] = e; save(); return }
+        record(s)
+        entries[s.audioPath]?.count = 0
+        save()
+    }
+
     func remove(_ path: String) { entries[path] = nil; save() }
     func clear() { entries = [:]; save() }
 
@@ -174,14 +182,14 @@ final class HistoryWindow: NSObject, NSWindowDelegate {
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 860),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-            w.title = "History · \(APP_NAME)"
+            w.title = "Library · \(APP_NAME)"
             w.titleVisibility = .hidden
             w.titlebarAppearsTransparent = true
             w.isReleasedWhenClosed = false
             w.minSize = NSSize(width: 820, height: 480)
             w.backgroundColor = Look.nsBg
             w.delegate = self
-            w.contentView = hosted(HistoryView(m: AppModel.shared, hist: HistoryStore.shared, cache: WaveCache.shared, store: AppModel.shared.store))
+            w.contentView = hosted(LibraryView(m: AppModel.shared, lib: LibraryModel.shared, store: LibraryStore.shared, hist: HistoryStore.shared, batch: BatchRunner.shared))
             w.setFrameAutosaveName("SongAnalyzerHistory")
             if !w.setFrameUsingName("SongAnalyzerHistory") { w.center() }
             window = w
@@ -202,143 +210,6 @@ final class HistoryWindow: NSObject, NSWindowDelegate {
     func windowDidResize(_ n: Notification) { hideTitle() }
 }
 
-// ---------------------------------------------------------------- the view: FILTER on top, rows of decks below
-struct HistoryView: View {
-    @ObservedObject var m: AppModel
-    @ObservedObject var hist: HistoryStore
-    @ObservedObject var cache: WaveCache
-    @ObservedObject var store: NoteStore
-    @AppStorage("hist.text") private var text = ""
-    @AppStorage("hist.key") private var key = ""            // "" = any; a Camelot code
-    @AppStorage("hist.bpmMin") private var bpmMin = ""
-    @AppStorage("hist.bpmMax") private var bpmMax = ""
-    @AppStorage("hist.folder") private var folder = ""
-    @AppStorage("hist.sections") private var onlySections = false
-    @AppStorage("hist.verdict") private var verdict = ""    // "" any | wrong | unchecked | ok
-    @AppStorage("hist.sort") private var sort = "LAST OPENED"
-    @AppStorage("hist.filterOpen") private var filterOpen = true
-
-    var rows: [HistoryEntry] {
-        let lo = Double(bpmMin), hi = Double(bpmMax)
-        var r = hist.entries.values.filter { e in
-            if !text.isEmpty {
-                let hay = "\(e.title) \(e.artist) \(e.folder)"
-                if !hay.localizedCaseInsensitiveContains(text) { return false }
-            }
-            if !key.isEmpty, e.camelot != key { return false }
-            if let lo, (e.bpm ?? -1) < lo { return false }
-            if let hi, (e.bpm ?? 1e9) > hi { return false }
-            if !folder.isEmpty, e.folder != folder { return false }
-            if onlySections, e.djaySections == 0 { return false }
-            let v = store.notes[e.path]?.verdict?.verdict
-            switch verdict {
-            case "wrong": if v != "wrong" { return false }
-            case "unchecked": if v != nil { return false }
-            case "ok": if v != "ok" { return false }
-            default: break
-            }
-            return true
-        }
-        switch sort {
-        case "TITLE": r.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
-        case "BPM": r.sort { ($0.bpm ?? 0) < ($1.bpm ?? 0) }
-        case "KEY": r.sort { camelotOrder($0.camelot) < camelotOrder($1.camelot) }
-        default: r.sort { $0.lastOpened > $1.lastOpened }
-        }
-        return r
-    }
-
-    func camelotOrder(_ c: String?) -> Int {
-        guard let c, let k = MKey.fromCamelot(c) else { return 999 }
-        return k.camelotNumber * 2 + (k.minor ? 0 : 1)
-    }
-
-    var body: some View {
-        let list = rows
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Text("HISTORY").font(ui(17, .semibold)).foregroundColor(C.text)
-                Text("\(list.count) of \(hist.entries.count) songs").font(mono(11)).foregroundColor(C.dim)
-                Spacer()
-                BenchButton(label: filterOpen ? "FILTER ▴" : "FILTER ▾", on: filterOpen || isFiltered, color: C.accent) { filterOpen.toggle() }
-                if isFiltered { BenchButton(label: "SHOW ALL") { resetFilter() } }
-                BenchButton(label: "CLEAR HISTORY", color: C.red, enabled: !hist.entries.isEmpty) { confirmClear() }
-            }
-            .padding(.leading, 78).padding(.trailing, 14).padding(.vertical, 10)
-            .background(SkinPanelBack())
-            if filterOpen { filterBar.padding(.horizontal, 14).padding(.vertical, 8).background(C.panel.opacity(0.9)) }
-            ScrollView {
-                LazyVStack(spacing: 10) {
-                    if list.isEmpty {
-                        Text(hist.entries.isEmpty ? "Nothing opened yet: every song opened in the main window comes here." : "No song fits the filter.")
-                            .font(ui(14)).foregroundColor(C.dim).padding(30)
-                    }
-                    ForEach(list) { e in
-                        HistoryRow(m: m, clock: m.previewClock, cache: cache, store: store, e: e)
-                            .onAppear { cache.request(e.path) }
-                    }
-                }
-                .padding(12)
-            }
-        }
-        .background(SkinPage())
-    }
-
-    var isFiltered: Bool { !text.isEmpty || !key.isEmpty || !bpmMin.isEmpty || !bpmMax.isEmpty || !folder.isEmpty || onlySections || !verdict.isEmpty }
-    func resetFilter() { text = ""; key = ""; bpmMin = ""; bpmMax = ""; folder = ""; onlySections = false; verdict = "" }
-
-    var filterBar: some View {
-        let folders = Array(Set(hist.entries.values.map { $0.folder })).sorted()
-        let keys = Array(Set(hist.entries.values.compactMap { $0.camelot })).sorted { camelotOrder($0) < camelotOrder($1) }
-        return FlowRows(hSpacing: 14, vSpacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundColor(C.dim)
-                TextField("title, artist, folder", text: $text).textFieldStyle(.roundedBorder).frame(width: 220)
-            }
-            HStack(spacing: 6) {
-                Text("KEY").font(mono(10, .bold)).foregroundColor(C.dim)
-                Picker("", selection: $key) {
-                    Text("any").tag("")
-                    ForEach(keys, id: \.self) { c in Text("\(c) · \(MKey.fromCamelot(c)?.name ?? "")").tag(c) }
-                }.frame(width: 160)
-            }
-            HStack(spacing: 6) {
-                Text("BPM").font(mono(10, .bold)).foregroundColor(C.dim)
-                TextField("from", text: $bpmMin).textFieldStyle(.roundedBorder).frame(width: 56)
-                Text("–").foregroundColor(C.dim)
-                TextField("to", text: $bpmMax).textFieldStyle(.roundedBorder).frame(width: 56)
-            }
-            HStack(spacing: 6) {
-                Text("FOLDER").font(mono(10, .bold)).foregroundColor(C.dim)
-                Picker("", selection: $folder) {
-                    Text("any").tag("")
-                    ForEach(folders, id: \.self) { f in Text(f).tag(f) }
-                }.frame(width: 220)
-            }
-            Toggle("has djay sections", isOn: $onlySections).toggleStyle(.checkbox).foregroundColor(C.text).font(ui(12))
-            HStack(spacing: 6) {
-                Text("KEY VERDICT").font(mono(10, .bold)).foregroundColor(C.dim)
-                Picker("", selection: $verdict) {
-                    Text("any").tag(""); Text("wrong").tag("wrong"); Text("not checked").tag("unchecked"); Text("OK").tag("ok")
-                }.frame(width: 130)
-            }
-            HStack(spacing: 4) {
-                Text("SORT").font(mono(10, .bold)).foregroundColor(C.dim)
-                ForEach(["LAST OPENED", "TITLE", "BPM", "KEY"], id: \.self) { s in BenchButton(label: s, on: sort == s, color: C.accent) { sort = s } }
-            }
-        }
-    }
-
-    func confirmClear() {
-        let a = NSAlert()
-        a.messageText = "Clear the whole history?"
-        a.informativeText = "\(hist.entries.count) songs leave the history. The songs, their sidecars and your key verdicts stay."
-        a.addButton(withTitle: "Clear"); a.addButton(withTitle: "Cancel")
-        a.alertStyle = .warning
-        if a.runModal() == .alertFirstButtonReturn { hist.clear(); m.log("history cleared", "MARKO") }
-    }
-}
-
 // ---------------------------------------------------------------- one row: a deck that is not loaded
 struct HistoryRow: View {
     @ObservedObject var m: AppModel
@@ -346,6 +217,7 @@ struct HistoryRow: View {
     @ObservedObject var cache: WaveCache
     @ObservedObject var store: NoteStore
     let e: HistoryEntry
+    var opened = true
 
     var exists: Bool { FileManager.default.fileExists(atPath: e.path) }
     var previewing: Bool { m.playerPath == e.path }
@@ -356,7 +228,7 @@ struct HistoryRow: View {
         let v = store.notes[e.path]?.verdict
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 12) {
-                Button { m.previewToggle(e.path) } label: {
+                Button { m.previewToggle(e.path, queue: nil) } label: {
                     Image(systemName: previewing && m.playing ? "pause.fill" : "play.fill").font(.system(size: 18)).foregroundColor(.white)
                         .frame(width: 46, height: 36)
                         .background(RoundedRectangle(cornerRadius: 6).fill(DJ.deck2))
@@ -400,7 +272,7 @@ struct HistoryRow: View {
             }
             HStack(spacing: 10) {
                 BenchButton(label: "OPEN", color: C.accent, enabled: ok) { m.open(path: e.path); AppModel.shared.window?.makeKeyAndOrderFront(nil) }
-                Text("opened \(dateText(e.lastOpened))\(e.count > 1 ? " · \(e.count) times" : "")").font(mono(11)).foregroundColor(DJ.grey)
+                Text(opened ? "opened \(dateText(e.lastOpened))\(e.count > 1 ? " · \(e.count) times" : "")" : "not opened yet").font(mono(11)).foregroundColor(DJ.grey)
                 Text("\(e.djaySections) djay sections").font(mono(11)).foregroundColor(e.djaySections > 0 ? DJ.grey : C.amber)
                 Spacer()
                 Text("KEY").font(mono(10, .bold)).foregroundColor(DJ.grey)
@@ -415,10 +287,10 @@ struct HistoryRow: View {
                     }
                     .frame(width: 170)
                 }
-                BenchButton(label: "REMOVE", color: C.red) {
+                if opened { BenchButton(label: "REMOVE", color: C.red) {
                     if previewing { m.pause() }
                     HistoryStore.shared.remove(e.path); m.log("removed from history: \(e.title)", "MARKO")
-                }
+                } }
             }
         }
         .padding(12)
