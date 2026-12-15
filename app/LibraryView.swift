@@ -289,49 +289,9 @@ struct SongTable: View {
 
     var body: some View {
         Table(rows, selection: $lib.selection, sortOrder: $lib.sort, columnCustomization: $columns) {
-            Group {
-                TableColumn("", value: \.sOpened) { r in
-                    Image(systemName: m.playerPath == r.id && m.playing ? "speaker.wave.2.fill" : (r.opened ? "clock" : "circle.dotted"))
-                        .foregroundColor(m.playerPath == r.id ? C.green : C.dim)
-                }.width(22).customizationID("state")
-                TableColumn("Title", value: \.sTitle) { r in Text(r.entry.title).foregroundColor(exists(r) ? C.text : C.dim) }.width(min: 120, ideal: 220).customizationID("title")
-                TableColumn("Artist", value: \.sArtist) { r in Text(r.entry.artist) }.width(min: 80, ideal: 150).customizationID("artist")
-                TableColumn("Album", value: \.sAlbum) { r in Text(r.album) }.width(min: 60, ideal: 140).customizationID("album")
-                TableColumn("Time", value: \.duration) { r in Text(r.duration > 0 ? clockText(r.duration) : "").font(mono(11)) }.width(52).customizationID("time")
-                TableColumn("BPM", value: \.sBpm) { r in Text(r.entry.bpm.map { String(format: "%.1f", $0) } ?? "").font(mono(11)) }.width(52).customizationID("bpm")
-                TableColumn("Key", value: \.sKey) { r in
-                    Text(r.entry.camelot ?? "").font(mono(12, .bold)).foregroundColor(DJ.keyColour(r.entry.camelot.flatMap { MKey.fromCamelot($0) }))
-                }.width(44).customizationID("camelot")
-                TableColumn("Key name", value: \.sKey) { r in Text(r.entry.key ?? "") }.width(min: 60, ideal: 90).customizationID("keyname")
-            }
-            Group {
-                TableColumn("djay BPM", value: \.sDjayBpm) { r in Text(r.djayBpm.map { String(format: "%.1f", $0) } ?? "").font(mono(11)) }.width(62).customizationID("djaybpm")
-                TableColumn("djay key", value: \.sKey) { r in Text(r.djayKey ?? "") }.width(min: 60, ideal: 110).customizationID("djaykey")
-                TableColumn("our BPM", value: \.sOurBpm) { r in
-                    let bad = r.djayBpm != nil && r.ourBpm != nil && abs(r.djayBpm! - r.ourBpm!) > 0.5
-                    Text(r.ourBpm.map { String(format: "%.1f", $0) } ?? "").font(mono(11)).foregroundColor(bad ? C.red : C.text)
-                }.width(62).customizationID("ourbpm")
-                TableColumn("our key", value: \.sKey) { r in
-                    Text(r.ourKey ?? "").foregroundColor(r.ourKey != nil && r.djayKey != nil && r.ourKey != r.djayKey ? C.red : C.text)
-                }.width(min: 60, ideal: 110).customizationID("ourkey")
-                TableColumn("Sections", value: \.sections) { r in Text(r.sections > 0 ? "\(r.sections)" : "").font(mono(11)) }.width(58).customizationID("sections")
-                TableColumn("LUFS", value: \.sLufs) { r in Text(r.lufs.map { String(format: "%.1f", $0) } ?? "").font(mono(11)) }.width(48).customizationID("lufs")
-                TableColumn("Verdict", value: \.verdict) { r in
-                    Text(r.verdict == "ok" ? "OK" : r.verdict.uppercased()).font(mono(11, .bold))
-                        .foregroundColor(r.verdict == "ok" ? C.green : (r.verdict == "wrong" ? C.red : C.amber))
-                }.width(62).customizationID("verdict")
-                TableColumn("Folder", value: \.sFolder) { r in Text(r.entry.folder) }.width(min: 60, ideal: 140).customizationID("folder")
-            }
-            Group {
-                TableColumn("Genre", value: \.genre) { r in Text(r.genre) }.width(min: 50, ideal: 100).customizationID("genre")
-                TableColumn("Year", value: \.year) { r in Text(r.year).font(mono(11)) }.width(48).customizationID("year")
-                TableColumn("Label", value: \.label) { r in Text(r.label) }.width(min: 50, ideal: 110).customizationID("label")
-                TableColumn("ISRC", value: \.isrc) { r in Text(r.isrc).font(mono(11)) }.width(min: 60, ideal: 110).customizationID("isrc")
-                TableColumn("Cat. no.", value: \.catalog) { r in Text(r.catalog).font(mono(11)) }.width(min: 50, ideal: 90).customizationID("catalog")
-                TableColumn("Source", value: \.source) { r in Text(r.source) }.width(min: 50, ideal: 90).customizationID("source")
-                TableColumn("Added", value: \.added) { r in Text(r.added == .distantPast ? "" : shortDate(r.added)).font(mono(11)) }.width(84).customizationID("added")
-                TableColumn("Last opened", value: \.sOpened) { r in Text(r.opened ? shortDate(r.entry.lastOpened) : "").font(mono(11)) }.width(84).customizationID("opened")
-            }
+            colsA
+            colsB
+            colsC
         }
         .contextMenu(forSelectionType: String.self) { ids in
             SelectionMenu(m: m, lib: lib, paths: rows.map { $0.id }.filter { ids.contains($0) })
@@ -339,6 +299,71 @@ struct SongTable: View {
             if let p = ids.first { m.previewToggle(p) }
         }
         .onChange(of: columns) { c in if let d = try? JSONEncoder().encode(c) { UserDefaults.standard.set(d, forKey: "songTableColumns") } }
+    }
+
+
+    typealias Cmp = KeyPathComparator<SongRow>
+
+    func txt(_ s: String, _ c: Color = C.text, mono m: Bool = false) -> Text { Text(s).font(m ? mono(11) : ui(12)).foregroundColor(c) }
+    func num(_ v: Double?, _ f: String = "%.1f") -> String { v.map { String(format: f, $0) } ?? "" }
+    func stateIcon(_ r: SongRow) -> some View {
+        let now = m.playerPath == r.id
+        return Image(systemName: now && m.playing ? "speaker.wave.2.fill" : (r.opened ? "clock" : "circle.dotted"))
+            .foregroundColor(now ? C.green : C.dim)
+    }
+    func keyCell(_ r: SongRow) -> Text {
+        let k: MKey? = r.entry.camelot.flatMap { MKey.fromCamelot($0) }
+        return Text(r.entry.camelot ?? "").font(mono(12, .bold)).foregroundColor(DJ.keyColour(k))
+    }
+    func ourBpmCell(_ r: SongRow) -> Text {
+        var bad = false
+        if let a = r.djayBpm, let b = r.ourBpm { bad = abs(a - b) > 0.5 }
+        return txt(num(r.ourBpm), bad ? C.red : C.text, mono: true)
+    }
+    func ourKeyCell(_ r: SongRow) -> Text {
+        let bad = r.ourKey != nil && r.djayKey != nil && r.ourKey != r.djayKey
+        return txt(r.ourKey ?? "", bad ? C.red : C.text)
+    }
+    func verdictCell(_ r: SongRow) -> Text {
+        let c: Color = r.verdict == "ok" ? C.green : (r.verdict == "wrong" ? C.red : C.amber)
+        return Text(r.verdict == "ok" ? "OK" : r.verdict.uppercased()).font(mono(11, .bold)).foregroundColor(c)
+    }
+    func dateCell(_ d: Date, _ show: Bool) -> Text { txt(show && d != .distantPast ? shortDate(d) : "", C.text, mono: true) }
+
+    @TableColumnBuilder<SongRow, Cmp>
+    var colsA: some TableColumnContent<SongRow, Cmp> {
+        TableColumn("", value: \SongRow.sOpened) { (r: SongRow) in stateIcon(r) }.width(22).customizationID("state")
+        TableColumn("Title", value: \SongRow.sTitle) { (r: SongRow) in txt(r.entry.title) }.width(min: 120, ideal: 220).customizationID("title")
+        TableColumn("Artist", value: \SongRow.sArtist) { (r: SongRow) in txt(r.entry.artist) }.width(min: 80, ideal: 150).customizationID("artist")
+        TableColumn("Album", value: \SongRow.sAlbum) { (r: SongRow) in txt(r.album) }.width(min: 60, ideal: 140).customizationID("album")
+        TableColumn("Time", value: \SongRow.duration) { (r: SongRow) in txt(r.duration > 0 ? clockText(r.duration) : "", C.text, mono: true) }.width(52).customizationID("time")
+        TableColumn("BPM", value: \SongRow.sBpm) { (r: SongRow) in txt(num(r.entry.bpm), C.text, mono: true) }.width(52).customizationID("bpm")
+        TableColumn("Key", value: \SongRow.sKey) { (r: SongRow) in keyCell(r) }.width(44).customizationID("camelot")
+        TableColumn("Key name", value: \SongRow.sKey) { (r: SongRow) in txt(r.entry.key ?? "") }.width(min: 60, ideal: 90).customizationID("keyname")
+    }
+
+    @TableColumnBuilder<SongRow, Cmp>
+    var colsB: some TableColumnContent<SongRow, Cmp> {
+        TableColumn("djay BPM", value: \SongRow.sDjayBpm) { (r: SongRow) in txt(num(r.djayBpm), C.text, mono: true) }.width(62).customizationID("djaybpm")
+        TableColumn("djay key", value: \SongRow.sKey) { (r: SongRow) in txt(r.djayKey ?? "") }.width(min: 60, ideal: 110).customizationID("djaykey")
+        TableColumn("our BPM", value: \SongRow.sOurBpm) { (r: SongRow) in ourBpmCell(r) }.width(62).customizationID("ourbpm")
+        TableColumn("our key", value: \SongRow.sKey) { (r: SongRow) in ourKeyCell(r) }.width(min: 60, ideal: 110).customizationID("ourkey")
+        TableColumn("Sections", value: \SongRow.sections) { (r: SongRow) in txt(r.sections > 0 ? "\(r.sections)" : "", C.text, mono: true) }.width(58).customizationID("sections")
+        TableColumn("LUFS", value: \SongRow.sLufs) { (r: SongRow) in txt(num(r.lufs), C.text, mono: true) }.width(48).customizationID("lufs")
+        TableColumn("Verdict", value: \SongRow.verdict) { (r: SongRow) in verdictCell(r) }.width(62).customizationID("verdict")
+        TableColumn("Folder", value: \SongRow.sFolder) { (r: SongRow) in txt(r.entry.folder) }.width(min: 60, ideal: 140).customizationID("folder")
+    }
+
+    @TableColumnBuilder<SongRow, Cmp>
+    var colsC: some TableColumnContent<SongRow, Cmp> {
+        TableColumn("Genre", value: \SongRow.genre) { (r: SongRow) in txt(r.genre) }.width(min: 50, ideal: 100).customizationID("genre")
+        TableColumn("Year", value: \SongRow.year) { (r: SongRow) in txt(r.year, C.text, mono: true) }.width(48).customizationID("year")
+        TableColumn("Label", value: \SongRow.label) { (r: SongRow) in txt(r.label) }.width(min: 50, ideal: 110).customizationID("label")
+        TableColumn("ISRC", value: \SongRow.isrc) { (r: SongRow) in txt(r.isrc, C.text, mono: true) }.width(min: 60, ideal: 110).customizationID("isrc")
+        TableColumn("Cat. no.", value: \SongRow.catalog) { (r: SongRow) in txt(r.catalog, C.text, mono: true) }.width(min: 50, ideal: 90).customizationID("catalog")
+        TableColumn("Source", value: \SongRow.source) { (r: SongRow) in txt(r.source) }.width(min: 50, ideal: 90).customizationID("source")
+        TableColumn("Added", value: \SongRow.added) { (r: SongRow) in dateCell(r.added, true) }.width(84).customizationID("added")
+        TableColumn("Last opened", value: \SongRow.sOpened) { (r: SongRow) in dateCell(r.entry.lastOpened, r.opened) }.width(84).customizationID("opened")
     }
 
     func exists(_ r: SongRow) -> Bool { FileManager.default.fileExists(atPath: r.id) }
