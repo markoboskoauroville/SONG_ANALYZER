@@ -83,6 +83,11 @@ import AppKit
             let a = Double.random(in: 0...10), b = Double.random(in: 11...20), d = Double.random(in: 21...32)
             check(c(a, b) + c(b, d) == c(a, d), "beats lost or counted twice at a boundary")
         }
+        for start in [2.48, 2.5, 2.51] {
+            let l = { (t: Double) in SectionCount.left(at: t, end: 8, beats: beats, total: c(start, 8)) }
+            check(l(start) == 11, "the display begins a section with its whole count (\(l(start)))")
+            check(l(3.2) == 10 && l(7.5) == 1 && l(7.99) == 1, "and ends on 1")
+        }
         check(SectionCount.beats(start: 0, end: 8, beats: [], downbeats: [], bpm: 120) == 16, "no beats: four per bar")
     }
 

@@ -21,6 +21,11 @@ enum SectionCount {
         let n = beats.filter { $0 >= start - slack && $0 < end - slack }.count
         return n > 0 ? n : bars(start: start, end: end, downbeats: downbeats, bpm: bpm) * 4
     }
+    /// beats still to come until the section's end, the one sounding now included: the whole count at its start, 1 on its
+    /// last beat. Never more than the section has (a section may start a hair before its first beat).
+    static func left(at t: Double, end: Double, beats: [Double], total: Int) -> Int {
+        max(1, min(max(1, total), beats.filter { $0 > t + 0.0005 && $0 < end - slack }.count + 1))
+    }
 }
 
 enum SectionTag {

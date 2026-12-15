@@ -52,8 +52,8 @@ func drawSectionTags(_ ctx: GraphicsContext, _ secs: [TagSection], width: CGFloa
     for (i, f) in fits.enumerated() {
         guard let f else { continue }
         let sc = secs[i].sec, on = selected?.contains(i) == true
-        let bg = on ? DJ.bright(sc).opacity(0.85) : DJ.chipBg(sc)
-        let fg = on ? Color.black : DJ.chipText(sc)
+        let bg = on ? DJ.bright(sc) : DJ.chipBg(sc)
+        let fg = on ? DJ.readable(.black, on: bg) : DJ.chipText(sc)
         func tag(_ y: CGFloat, _ h: CGFloat, _ w: CGFloat, _ text: String, _ size: CGFloat, _ weight: Font.Weight) {
             let r = CGRect(x: f.x, y: y, width: w, height: h)
             let p = Path(roundedRect: r, cornerRadius: min(st.radius, w / 2))

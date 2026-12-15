@@ -111,7 +111,7 @@ struct BetaReading {
             return BetaReading(big: bbt(t, m.song), small: "BAR . BEAT . 16TH", label: "", colons: true)
         default:
             guard let s = m.song, let (i, sc) = s.sectionAt(t) else { return BetaReading(big: " --", small: "", label: "NO SECTIONS", colons: true) }
-            let left = s.beats.filter { $0 > t + 0.0005 && $0 < sc.end - 0.03 }.count + 1
+            let left = SectionCount.left(at: t, end: sc.end, beats: s.beats, total: s.tags[i].beats)
             let nth = s.sections[0...i].filter { $0.name == sc.name }.count
             let same = s.sections.filter { $0.name == sc.name }.count
             let bb = s.barBeat(t).map { "BAR \($0.0) . \($0.1)" } ?? ""
