@@ -75,7 +75,7 @@ final class PaletteStore: ObservableObject {
     static let shared = PaletteStore()
     @Published var presets: [SecPreset] = BuiltIn.all
     @Published var activeID: UUID?
-    @Published var lengthUnit: String = "beats"    // beats | bars | off: the "(32)" before the name
+    @Published var lengthUnit: String = "beats"    // beats | bars | off: the NUMBER tag under the section
     private var cache: [String: Color] = [:]
     private var url: URL {
         let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("SongAnalyzer (Mantra)")
@@ -174,43 +174,6 @@ extension Color {
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         n.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
         return (Double(h), Double(s), Double(b))
-    }
-}
-
-/// "(32) Chorus": the length in beats (or bars) BEFORE the name; only "(32)" when the chip is too narrow
-enum SecLabel {
-    static func count(_ s: SongData, _ sc: Sec) -> Int? {
-        switch PaletteStore.shared.lengthUnit {
-        case "bars": return s.bars(sc)
-        case "beats":
-            let n = s.beats.filter { $0 >= sc.start - 0.03 && $0 < sc.end - 0.03 }.count
-            return n > 0 ? n : s.bars(sc) * 4
-        default: return nil
-        }
-    }
-    static func text(_ s: SongData, _ sc: Sec) -> String {
-        let name = sc.label.isEmpty ? sc.name : sc.label
-        guard let n = count(s, sc) else { return sc.label.isEmpty ? "\(s.bars(sc))" : sc.label }
-        return "(\(n)) \(name)"
-    }
-    static func short(_ s: SongData, _ sc: Sec) -> String {
-        guard let n = count(s, sc) else { return sc.label.isEmpty ? "\(s.bars(sc))" : sc.label }
-        return "(\(n))"
-    }
-    /// a History row has no SongData: the bars it cached (beats = bars x 4)
-    static func fitRow(_ sc: Sec, bars: Int, width w: CGFloat, size: CGFloat) -> String {
-        let u = PaletteStore.shared.lengthUnit
-        let name = sc.label.isEmpty ? sc.name : sc.label
-        guard u != "off" else { return sc.label.isEmpty ? "\(bars)" : sc.label }
-        let n = u == "bars" ? bars : bars * 4
-        let full = "(\(n)) \(name)"
-        return CGFloat(full.count) * size * 0.56 + 8 <= w ? full : "(\(n))"
-    }
-    /// the text that fits a chip of width w at this font size
-    static func fit(_ s: SongData, _ sc: Sec, width w: CGFloat, size: CGFloat) -> String {
-        let full = text(s, sc)
-        let est = CGFloat(full.count) * size * 0.56 + 8
-        return est <= w ? full : short(s, sc)
     }
 }
 

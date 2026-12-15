@@ -8,6 +8,8 @@ APP="build/SongAnalyzer (Mantra).app"
 rm -rf build
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" build/AppIcon.iconset
 ./tools/check_one_title.sh
+swiftc -O -swift-version 5 -parse-as-library -o build/tests app/SectionTags.swift tests/SectionTagsTests.swift -framework AppKit
+build/tests
 swiftc -O -swift-version 5 -parse-as-library -o "$APP/Contents/MacOS/SongAnalyzer (Mantra)" app/*.swift \
   -framework AppKit -framework SwiftUI -framework AVFoundation -framework ScreenCaptureKit -framework CoreMedia \
   -framework CryptoKit -framework UniformTypeIdentifiers -framework Combine

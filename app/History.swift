@@ -85,7 +85,7 @@ struct RowWave {
     var cols: [SongData.Col]
     var duration: Double
     var sections: [Sec]
-    var bars: [Int]               // bars per section (the chip number where djay prints no name)
+    var tags: [TagSection]        // v9: the same counts as the deck
     var downbeats: [Double] = []  // v6: for SNAP on the row
 }
 
@@ -107,7 +107,7 @@ final class WaveCache: ObservableObject {
     /// the opened song's overview, written once it is loaded (main thread: the song is not touched elsewhere then)
     func store(_ s: SongData) {
         guard s.count > 0, s.duration > 0 else { return }
-        let w = RowWave(cols: s.columns(WaveCache.columns), duration: s.duration, sections: s.sections, bars: s.sections.map { s.bars($0) }, downbeats: s.downbeats)
+        let w = RowWave(cols: s.columns(WaveCache.columns), duration: s.duration, sections: s.sections, tags: s.tags, downbeats: s.downbeats)
         waves[s.audioPath] = w
         missing.remove(s.audioPath)
         let f = cacheFile(s.audioPath)
@@ -121,12 +121,17 @@ final class WaveCache: ObservableObject {
         let f = cacheFile(path)
         queue.async {
             var w = WaveCache.read(f)
-            if w == nil, FileManager.default.fileExists(atPath: path + ".analysis.json") {
+            // built again when there is none, when it is from before v9 (no beat counts) or when the song was analysed since
+            if w == nil || WaveCache.stale(f, path), SongData.findSidecar(path) != nil {
                 let s = SongData(audio: path)
                 if s.count > 0, s.duration > 0 {
-                    let r = RowWave(cols: s.columns(WaveCache.columns), duration: s.duration, sections: s.sections, bars: s.sections.map { s.bars($0) }, downbeats: s.downbeats)
+                    let r = RowWave(cols: s.columns(WaveCache.columns), duration: s.duration, sections: s.sections, tags: s.tags, downbeats: s.downbeats)
                     WaveCache.write(r, to: f)
                     w = r
+                } else if var old = w {           // the waveform was made from the audio when he opened it: keep it, count again
+                    old.sections = s.sections; old.tags = s.tags; old.downbeats = s.downbeats
+                    WaveCache.write(old, to: f)
+                    w = old
                 }
             }
             DispatchQueue.main.async {
@@ -141,12 +146,21 @@ final class WaveCache: ObservableObject {
     static func write(_ w: RowWave, to f: URL) {
         var b = [UInt8](); b.reserveCapacity(w.cols.count * 4)
         for c in w.cols { for v in [c.env, c.lo, c.mi, c.hi] { b.append(UInt8(max(0, min(255, v * 255)))) } }
-        let secs: [[String: Any]] = zip(w.sections, w.bars).map { s, n in
-            ["name": s.name, "label": s.label, "start": s.start, "end": s.end, "colour": s.colour ?? "", "bars": n]
+        let secs: [[String: Any]] = w.tags.map { t in let s = t.sec; return
+            ["name": s.name, "label": s.label, "start": s.start, "end": s.end, "colour": s.colour ?? "", "bars": t.bars, "beats": t.beats]
         }
-        let j: [String: Any] = ["duration": w.duration, "cols": Data(b).base64EncodedString(), "sections": secs,
+        let j: [String: Any] = ["v": cacheVersion, "duration": w.duration, "cols": Data(b).base64EncodedString(), "sections": secs,
                                 "downbeats": w.downbeats.map { ($0 * 1000).rounded() / 1000 }]
         if let d = try? JSONSerialization.data(withJSONObject: j) { try? d.write(to: f, options: .atomic) }
+    }
+
+    static let cacheVersion = 9
+    static func stale(_ f: URL, _ path: String) -> Bool {
+        guard let d = try? Data(contentsOf: f), let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+              Int(SongData.num(j["v"]) ?? 0) == cacheVersion else { return true }
+        func date(_ p: String) -> Date? { (try? FileManager.default.attributesOfItem(atPath: p))?[.modificationDate] as? Date }
+        guard let c = date(f.path), let s = date(path + ".analysis.json") else { return false }
+        return s > c
     }
 
     static func read(_ f: URL) -> RowWave? {
@@ -159,14 +173,15 @@ final class WaveCache: ObservableObject {
             cols.append(SongData.Col(env: Float(b[i]) / 255, lo: Float(b[i + 1]) / 255, mi: Float(b[i + 2]) / 255, hi: Float(b[i + 3]) / 255))
             i += 4
         }
-        var secs: [Sec] = [], bars: [Int] = []
+        var tags: [TagSection] = []
         for x in j["sections"] as? [[String: Any]] ?? [] {
             let c = x["colour"] as? String ?? ""
-            secs.append(Sec(name: x["name"] as? String ?? "?", label: x["label"] as? String ?? "", start: SongData.num(x["start"]) ?? 0,
-                            end: SongData.num(x["end"]) ?? 0, colour: c.isEmpty ? nil : c, source: "djay"))
-            bars.append(Int(SongData.num(x["bars"]) ?? 0))
+            let sc = Sec(name: x["name"] as? String ?? "?", label: x["label"] as? String ?? "", start: SongData.num(x["start"]) ?? 0,
+                            end: SongData.num(x["end"]) ?? 0, colour: c.isEmpty ? nil : c, source: "djay")
+            let bars = Int(SongData.num(x["bars"]) ?? 0)
+            tags.append(TagSection(sec: sc, beats: Int(SongData.num(x["beats"]) ?? Double(bars * 4)), bars: bars))
         }
-        return RowWave(cols: cols, duration: SongData.num(j["duration"]) ?? 0, sections: secs, bars: bars,
+        return RowWave(cols: cols, duration: SongData.num(j["duration"]) ?? 0, sections: tags.map { $0.sec }, tags: tags,
                        downbeats: (j["downbeats"] as? [Any] ?? []).compactMap { SongData.num($0) })
     }
 }
@@ -264,7 +279,7 @@ struct HistoryRow: View {
             }
             if ok {
                 RowOverview(m: m, clock: clock, w: cache.waves[e.path], noWave: cache.missing.contains(e.path), path: e.path)
-                    .frame(height: 78)
+                    .frame(height: 96)
             } else {
                 HStack(spacing: 10) {
                     Text("file moved or missing").font(ui(13, .semibold)).foregroundColor(C.amber)
@@ -300,6 +315,7 @@ struct HistoryRow: View {
         .background(RoundedRectangle(cornerRadius: 8).fill(DJ.deck))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(previewing ? C.green.opacity(0.7) : DJ.line, lineWidth: 1))
         .opacity(ok ? 1 : 0.55)
+        .sectionHoverHost()
     }
 
     func dateText(_ d: Date) -> String { let f = DateFormatter(); f.dateFormat = "d.M.yyyy HH:mm"; return f.string(from: d) }
@@ -341,7 +357,8 @@ struct RowOverview: View {
     let w: RowWave?
     let noWave: Bool
     let path: String
-    let chipH: CGFloat = 20
+    @State private var hoverX: CGFloat?
+    static let style = TagStyle(nameY: 0, nameH: 18, nameSize: 12, numY: 80, numH: 16, numSize: 11)
 
     var body: some View {
         GeometryReader { g in
@@ -353,9 +370,23 @@ struct RowOverview: View {
                     let pts = Snap.points(m.snapLevel, sections: w.sections, downbeats: w.downbeats, beats: [], duration: w.duration)
                     m.previewSeek(path, (m.snapLevel == "Off" || Snap.bypass) ? t : Snap.nearest(t, in: pts))
                 }
+                .onContinuousHover { ph in
+                    switch ph { case .active(let p): hoverX = p.x; case .ended: hoverX = nil }
+                }
+                .preference(key: TagHoverKey.self, value: hover(g))
+                .accessibilityChildren {
+                    TagAccessibility(secs: w?.tags ?? [], duration: w?.duration ?? 1) { i in if let w { m.previewSeek(path, w.tags[i].sec.start) } }
+                }
         }
         .background(DJ.black.opacity(0.35))
         .clipShape(RoundedRectangle(cornerRadius: 4))
+    }
+
+    func hover(_ g: GeometryProxy) -> TagHoverInfo? {
+        guard let w, w.duration > 0 else { return nil }
+        guard let hx = hoverX ?? m.testHoverX("card", w.tags, g.size.width, { CGFloat($0 / w.duration) * g.size.width }, path: path) else { return nil }
+        let t = Double(hx / max(1, g.size.width)) * w.duration
+        return w.tags.first { t >= $0.sec.start && t < $0.sec.end }?.hover(at: hx, frame: g.frame(in: .named("tagHost")))
     }
 
     func draw(_ ctx: GraphicsContext, _ size: CGSize) {
@@ -368,7 +399,8 @@ struct RowOverview: View {
         let dur = w.duration
         func x(_ t: Double) -> CGFloat { CGFloat(t / dur) * W }
         func sec(_ t: Double) -> Sec? { w.sections.first { t >= $0.start && t < $0.end } }
-        let waveTop: CGFloat = 4, waveBottom = h - chipH - 4
+        let st = RowOverview.style
+        let waveTop = st.nameH + 3, waveBottom = st.numY - 3
         let wh = waveBottom - waveTop
         let n = w.cols.count
         let cw = W / CGFloat(n)
@@ -377,21 +409,13 @@ struct RowOverview: View {
             drawColumn(ctx, x: CGFloat(i) * cw, w: max(1, cw), mid: waveTop + wh / 2, h: wh, c: c, colour: sec(t).map { DJ.bright($0) },
                        mode: m.waveMode, fromBottom: true)
         }
-        for (k, s) in w.sections.enumerated() {
-            let a = x(s.start) + 1.5, b = x(s.end) - 1.5
-            guard b - a > 2 else { continue }
-            let r = CGRect(x: a, y: h - chipH, width: b - a, height: chipH)
-            ctx.fill(Path(roundedRect: r, cornerRadius: 3), with: .color(DJ.chipBg(s)))
-            let label = SecLabel.fitRow(s, bars: k < w.bars.count ? w.bars[k] : 0, width: r.width, size: 12)
-            var c2 = ctx; c2.clip(to: Path(r))
-            c2.draw(Text(label).font(.system(size: 12)).foregroundColor(DJ.chipText(s)), at: CGPoint(x: r.midX, y: r.midY))
-        }
+        drawSectionTags(ctx, w.tags, width: W, style: st, x: x)
         if w.sections.isEmpty {
-            ctx.draw(Text("djay sections not read yet").font(.system(size: 11)).foregroundColor(DJ.grey), at: CGPoint(x: 6, y: h - chipH / 2), anchor: .leading)
+            ctx.draw(Text("djay sections not read yet").font(.system(size: 11)).foregroundColor(DJ.grey), at: CGPoint(x: 6, y: h - st.numH / 2), anchor: .leading)
         }
         if m.playerPath == path {
             let p = x(clock.pos)
-            ctx.fill(Path(CGRect(x: p - 1, y: 0, width: 2, height: waveBottom)), with: .color(.white))
+            ctx.fill(Path(CGRect(x: p - 1, y: waveTop - 2, width: 2, height: waveBottom - waveTop + 2)), with: .color(.white))
         }
     }
 }

@@ -201,7 +201,7 @@ struct OursPanel: View {
                 // the deck, djay's look
                 VStack(spacing: 0) {
                     DeckTopRow(m: m)
-                    SectionBar(m: m, clock: clock).frame(height: 30)
+                    SectionBar(m: m, clock: clock).frame(height: 40)
                     ZoomLane(m: m, clock: clock).frame(minHeight: 150, maxHeight: .infinity)
                     Rectangle().fill(DJ.line).frame(height: 1)
                     DeckInfo(m: m, clock: clock)
@@ -210,10 +210,11 @@ struct OursPanel: View {
                         Rectangle().fill(DJ.line).frame(width: 1)
                         PhraseBox(m: m, clock: clock)
                     }
-                    .frame(height: 112)
+                    .frame(height: 126)
                     .background(DJ.deck)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 6))
+                .sectionHoverHost()
                 .padding(.horizontal, 10)
                 .onDrop(of: [.fileURL], isTargeted: nil) { providers in
                     guard let p = providers.first else { return false }
@@ -255,7 +256,7 @@ struct TransportRow: View {
                     Text(barLine()).font(mono(11)).foregroundColor(C.dim)
                 }
             } else {
-                BetaDisplay(m: m)       // v7: the Betacam-style display (torn off: a floating window)
+                BetaDisplay(m: m, clock: clock)       // v7: the Betacam-style display (torn off: a floating window)
             }
             HStack(spacing: 4) {
                 Text("ZOOM").font(mono(10, .bold)).foregroundColor(C.dim)
@@ -291,7 +292,7 @@ struct KeyCheckRow: View {
         let v = m.song.flatMap { m.store.note($0.audioPath, title: $0.title).verdict }
         VStack(alignment: .leading, spacing: 6) {
             FlowRows(hSpacing: 12, vSpacing: 6) {
-                BenchButton(label: m.droneOn ? "KEY CHECK ON" : "KEY CHECK", on: m.droneOn, color: C.green, enabled: det != nil) { m.droneOn.toggle() }
+                BenchButton(label: m.droneOn ? "KEY CHECK ON" : "KEY CHECK", on: m.droneOn, color: C.green, enabled: det != nil, widest: "KEY CHECK ON") { m.droneOn.toggle() }
                 HStack(spacing: 4) {
                     ForEach(["ROOT+5TH", "TRIAD", "PAD"], id: \.self) { s in BenchButton(label: s, on: m.droneStyle == s, color: C.accent) { m.droneStyle = s } }
                 }
@@ -302,13 +303,14 @@ struct KeyCheckRow: View {
                 HStack(spacing: 4) {
                     BenchButton(label: "−1") { m.keyShift -= 1 }
                     BenchButton(label: "+1") { m.keyShift += 1 }
-                    BenchButton(label: m.checkKey.map { $0.minor ? "REL MAJOR" : "REL MINOR" } ?? "RELATIVE", on: m.relative, color: C.amber) { m.relative.toggle() }
+                    BenchButton(label: m.checkKey.map { $0.minor ? "REL MAJOR" : "REL MINOR" } ?? "RELATIVE", on: m.relative, color: C.amber, widest: "REL MAJOR") { m.relative.toggle() }
                     BenchButton(label: "RESET", enabled: m.keyShift != 0 || m.relative) { m.keyShift = 0; m.relative = false }
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     Text("HEARING").font(mono(10, .bold)).foregroundColor(C.dim)
                     Text(m.keyLabel(m.checkKey)).font(ui(14, .bold)).foregroundColor(DJ.keyColour(m.checkKey))
                 }
+                .frame(width: 130, alignment: .leading)      // the key changes, the row does not move
                 VStack(alignment: .leading, spacing: 1) {
                     Text("DETECTED").font(mono(10, .bold)).foregroundColor(C.dim)
                     Text(m.keyLabel(det)).font(ui(12)).foregroundColor(C.text)
@@ -317,7 +319,7 @@ struct KeyCheckRow: View {
             FlowRows(hSpacing: 10, vSpacing: 6) {
                 BenchButton(label: "KEY OK", on: v?.verdict == "ok", color: C.green, enabled: det != nil) { m.saveVerdict("ok") }
                 BenchButton(label: m.keyShift == 0 && !m.relative ? "WRONG (step to the key that fits)" : "WRONG · SHOULD BE \(m.checkKey?.camelot ?? "")",
-                            on: v?.verdict == "wrong", color: C.red, enabled: det != nil && (m.keyShift != 0 || m.relative)) { m.saveVerdict("wrong") }
+                            on: v?.verdict == "wrong", color: C.red, enabled: det != nil && (m.keyShift != 0 || m.relative), widest: "WRONG (step to the key that fits)") { m.saveVerdict("wrong") }
                 BenchButton(label: "UNSURE", on: v?.verdict == "unsure", color: C.amber, enabled: det != nil) { m.saveVerdict("unsure") }
                 if let v {
                     Text(verdictText(v)).font(ui(12)).foregroundColor(v.verdict == "ok" ? C.green : (v.verdict == "wrong" ? C.red : C.amber))

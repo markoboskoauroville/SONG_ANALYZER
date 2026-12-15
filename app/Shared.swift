@@ -29,10 +29,11 @@ struct BenchButton: View {
     var flashing: Bool = false
     var big: Bool = false
     var enabled: Bool = true
+    var widest: String? = nil        // the longest label this button can have: its width never changes
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            Text(label)
+            ZStack { if let w = widest { Text(w).hidden() }; Text(label) }
                 .font(ui(big ? 20 : 13, .bold))
                 .foregroundColor(on ? C.onAccent : (enabled ? C.text : C.dim))
                 .lineLimit(1).fixedSize()                          // a label never breaks ("LISTE / N" in v17)

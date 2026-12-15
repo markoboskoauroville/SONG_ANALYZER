@@ -125,8 +125,20 @@ struct ZoomLane: View {
                 .onContinuousHover { ph in
                     switch ph { case .active(let p): hoverX = p.x; case .ended: hoverX = nil }
                 }
+                .preference(key: TagHoverKey.self, value: hover(g))
+                .accessibilityElement()
+                .accessibilityLabel("Zoomed waveform")
+                .accessibilityValue(tagAt(clock.pos)?.spoken ?? "")
         }
         .background(DJ.black)
+    }
+
+    func tagAt(_ t: Double) -> TagSection? { m.song?.tags.first { t >= $0.sec.start && t < $0.sec.end } }
+    func hover(_ g: GeometryProxy) -> TagHoverInfo? {
+        guard dragFrom == nil, let s = m.song else { return nil }          // no label while he scrubs
+        let w = g.size.width, t0 = clock.pos - m.zoomSpan / 2
+        guard let hx = hoverX ?? m.testHoverX("lane", s.tags, w, { CGFloat(($0 - t0) / m.zoomSpan) * w }) else { return nil }
+        return tagAt(t0 + Double(hx / max(1, w)) * m.zoomSpan)?.hover(at: hx, frame: g.frame(in: .named("tagHost")))
     }
 
     func draw(_ ctx: GraphicsContext, _ size: CGSize) {
@@ -134,7 +146,10 @@ struct ZoomLane: View {
         let span = m.zoomSpan, pos = clock.pos
         let t0 = pos - span / 2
         func x(_ t: Double) -> CGFloat { CGFloat((t - t0) / span) * w }
-        let top: CGFloat = 22, waveTop: CGFloat = 30
+        // v9, from the top: the section line, the NAME tags, the bar numbers, the waveform, the NUMBER tags
+        let top: CGFloat = 34, waveTop: CGFloat = 42
+        let tags = TagStyle(nameY: 10, nameH: 19, nameSize: 13, numY: h - 20, numH: 17, numSize: 12, gap: 4, fill: false)
+        let waveEnd = tags.numY - 4
         guard let s = m.song else {
             ctx.draw(Text(m.loading ? "loading…" : "Open a song").font(.system(size: 15, weight: .medium)).foregroundColor(DJ.grey),
                      at: CGPoint(x: w / 2, y: h / 2))
@@ -142,7 +157,7 @@ struct ZoomLane: View {
         }
         // beats (grey) and bars (yellow, numbered); bars before the first one are negative, as djay counts them
         for b in s.beats where b >= t0 - 1 && b <= t0 + span + 1 {
-            ctx.fill(Path(CGRect(x: x(b), y: top, width: 1, height: h - top - 4)), with: .color(DJ.beat))
+            ctx.fill(Path(CGRect(x: x(b), y: top, width: 1, height: waveEnd - top)), with: .color(DJ.beat))
         }
         var bars: [(Double, Int)] = []
         for (i, d) in s.downbeats.enumerated() where d >= t0 - 1 && d <= t0 + span + 1 { bars.append((d, i + 1)) }
@@ -154,7 +169,7 @@ struct ZoomLane: View {
                 if t <= t0 + span + 1 {
                     bars.append((t, -k))
                     // djay draws the beats of the count-in too
-                    for q in 1..<4 { ctx.fill(Path(CGRect(x: x(t + Double(q) * bl / 4), y: top, width: 1, height: h - top - 4)), with: .color(DJ.beat)) }
+                    for q in 1..<4 { ctx.fill(Path(CGRect(x: x(t + Double(q) * bl / 4), y: top, width: 1, height: waveEnd - top)), with: .color(DJ.beat)) }
                 }
                 k += 1
                 if k > 64 { break }
@@ -162,18 +177,18 @@ struct ZoomLane: View {
         }
         let every = span > 40 ? 4 : (span > 20 ? 2 : 1)
         for (t, n) in bars {
-            ctx.fill(Path(CGRect(x: x(t), y: top, width: 1.2, height: h - top - 4)), with: .color(DJ.bar))
+            ctx.fill(Path(CGRect(x: x(t), y: top, width: 1.2, height: waveEnd - top)), with: .color(DJ.bar))
             if n % every == 0 || n == 1 || n < 0 && (-n) % every == 0 {
                 ctx.draw(Text("\(n)").font(.system(size: 15, weight: .regular)).foregroundColor(Color(white: 0.86)), at: CGPoint(x: x(t) + 4, y: top + 8), anchor: .leading)
             }
         }
         // the loop region
         if m.loopOn, let a = m.regionA, let b = m.regionB {
-            ctx.fill(Path(CGRect(x: x(a), y: waveTop, width: max(1, x(b) - x(a)), height: h - waveTop - 4)), with: .color(DJ.bar.opacity(0.12)))
+            ctx.fill(Path(CGRect(x: x(a), y: waveTop, width: max(1, x(b) - x(a)), height: waveEnd - waveTop)), with: .color(DJ.bar.opacity(0.12)))
         }
         // the waveform, in each section's colour (djay's look) or the three band colours
-        let mid = waveTop + (h - waveTop - 4) / 2
-        let wh = min(h - waveTop - 8, max(60, (h - waveTop) * 0.62))
+        let mid = waveTop + (waveEnd - waveTop) / 2
+        let wh = min(waveEnd - waveTop - 4, max(60, (waveEnd - waveTop) * 0.68))
         let step: CGFloat = 2
         var px: CGFloat = 0
         let dur = s.duration
@@ -194,29 +209,20 @@ struct ZoomLane: View {
             for d in s.downbeats where d >= sc.start - 0.05 && d < sc.end && d >= t0 && d <= t0 + span {
                 ctx.fill(Path(CGRect(x: x(d), y: 3, width: 1.5, height: 6)), with: .color(DJ.bright(sc)))
             }
-            let label = SecLabel.text(s, sc)
-            let txt = ctx.resolve(Text(label).font(.system(size: 13, weight: .medium)).foregroundColor(DJ.chipText(sc)))
-            let ts = txt.measure(in: CGSize(width: 300, height: 30))
-            let cx = a + 14
-            let r = CGRect(x: cx, y: top - 2, width: ts.width + 8, height: 18)
-            ctx.fill(Path(roundedRect: r, cornerRadius: 3), with: .color(DJ.chipBg(sc)))
-            ctx.stroke(Path(roundedRect: r, cornerRadius: 3), with: .color(DJ.bright(sc).opacity(0.7)), lineWidth: 1)
-            ctx.draw(txt, at: CGPoint(x: r.minX + 4, y: r.midY), anchor: .leading)
-            var tri = Path()
-            tri.move(to: CGPoint(x: a - 7, y: top - 1)); tri.addLine(to: CGPoint(x: a + 7, y: top - 1)); tri.addLine(to: CGPoint(x: a, y: top + 11)); tri.closeSubpath()
-            ctx.fill(tri, with: .color(DJ.chipBg(sc)))
-            ctx.stroke(tri, with: .color(DJ.bright(sc)), lineWidth: 1.6)
+            // the section's edge, from its name down to its number
+            if a >= 0 { ctx.fill(Path(CGRect(x: a, y: 3, width: 2, height: h - 6)), with: .color(DJ.bright(sc))) }
         }
+        drawSectionTags(ctx, s.tags, width: w, style: tags, x: x)
         // cues: djay's (blue triangles) and Marko's own (amber)
         for c in s.cues where c.t >= t0 && c.t <= t0 + span { cueMark(ctx, x(c.t), top, DJ.blue) }
         for c in m.userCues where c.t >= t0 && c.t <= t0 + span {
             cueMark(ctx, x(c.t), top, DJ.hex(0xf5b84a))
-            ctx.draw(Text(c.name).font(.system(size: 10, weight: .semibold)).foregroundColor(DJ.hex(0xf5b84a)), at: CGPoint(x: x(c.t) + 3, y: h - 10), anchor: .leading)
+            ctx.draw(Text(c.name).font(.system(size: 10, weight: .semibold)).foregroundColor(DJ.hex(0xf5b84a)), at: CGPoint(x: x(c.t) + 3, y: waveEnd - 7), anchor: .leading)
         }
         // SNAP: a faint marker where a click would land
         if let hx = hoverX, m.snapOn {
             let tt = m.snapped(t0 + Double(hx / w) * span, bypass: false)
-            ctx.fill(Path(CGRect(x: x(tt) - 0.5, y: top, width: 1, height: h - top)), with: .color(Color.white.opacity(0.35)))
+            ctx.fill(Path(CGRect(x: x(tt) - 0.5, y: top, width: 1, height: waveEnd - top)), with: .color(Color.white.opacity(0.35)))
         }
         // the playhead: djay's white line with the outlined triangle on top
         let ph = w / 2
@@ -308,7 +314,7 @@ struct Overview: View {
     @ObservedObject var m: AppModel
     @ObservedObject var clock: Clock
     @State private var hoverX: CGFloat?
-    let chipH: CGFloat = 24
+    static func style(_ h: CGFloat) -> TagStyle { TagStyle(nameY: 0, nameH: 21, nameSize: 14, numY: h - 20, numH: 18, numSize: 13) }
 
     var body: some View {
         GeometryReader { g in
@@ -319,12 +325,15 @@ struct Overview: View {
                     .onTapGesture(coordinateSpace: .local) { p in
                         guard m.duration > 0 else { return }
                         let t = Double(p.x / w) * m.duration
-                        if p.y > h - chipH - 2, let s = m.song, let sec = s.sectionAt(t) { m.selectSection(sec.0, shift: Snap.shiftHeld) }
+                        let st = Overview.style(h)          // a tag, name or number, selects its section; the waveform seeks
+                        if p.y >= st.numY - 2 || p.y <= st.nameH, let s = m.song, let sec = s.sectionAt(t) { m.selectSection(sec.0, shift: Snap.shiftHeld) }
                         else { m.seekSnapped(t) }
                     }
                     .onContinuousHover { ph in
                         switch ph { case .active(let p): hoverX = p.x; case .ended: hoverX = nil }
                     }
+                    .preference(key: TagHoverKey.self, value: deckHover(m, "overview", hoverX, g))
+                    .accessibilityChildren { TagAccessibility(secs: m.song?.tags ?? [], duration: m.duration) { m.selectSection($0) } }
             }
         }
         .background(DJ.deck)
@@ -335,12 +344,14 @@ struct Overview: View {
         guard let s = m.song, m.duration > 0 else { return }
         let dur = m.duration
         func x(_ t: Double) -> CGFloat { CGFloat(t / dur) * w }
-        let waveTop: CGFloat = 12, waveBottom = h - chipH - 6
+        let st = Overview.style(h)
+        let lineY = st.nameH + 3
+        let waveTop = lineY + 8, waveBottom = st.numY - 3
         let wh = waveBottom - waveTop
         // the dotted line along the top in each section's colour, and the triangle at each section start
         for sc in s.sections {
             var xx = x(sc.start)
-            while xx < x(sc.end) { ctx.fill(Path(CGRect(x: xx, y: 2, width: 2, height: 2)), with: .color(DJ.bright(sc).opacity(0.8))); xx += 5 }
+            while xx < x(sc.end) { ctx.fill(Path(CGRect(x: xx, y: lineY, width: 2, height: 2)), with: .color(DJ.bright(sc).opacity(0.8))); xx += 5 }
         }
         // the waveform rising from the bottom, each column in its section's colour
         let cols = s.columns(Int(w))
@@ -349,43 +360,26 @@ struct Overview: View {
             let colour = s.sectionAt(t).map { DJ.bright($0.1) }
             drawColumn(ctx, x: CGFloat(i), w: 1, mid: waveTop + wh / 2, h: wh, c: c, colour: colour, mode: m.waveMode, fromBottom: true)
         }
-        for sc in s.sections.dropFirst() {
-            var tri = Path()
-            let a = x(sc.start)
-            tri.move(to: CGPoint(x: a - 6, y: 0)); tri.addLine(to: CGPoint(x: a + 6, y: 0)); tri.addLine(to: CGPoint(x: a, y: 10)); tri.closeSubpath()
-            ctx.stroke(tri, with: .color(DJ.bright(sc)), lineWidth: 1.5)
-        }
         if m.loopOn, let a = m.regionA, let b = m.regionB {
             ctx.fill(Path(CGRect(x: x(a), y: waveTop, width: max(1, x(b) - x(a)), height: wh)), with: .color(Color.white.opacity(0.12)))
         }
         for c in s.cues { ctx.fill(Path(CGRect(x: x(c.t), y: waveTop, width: 1, height: wh)), with: .color(DJ.blue)) }
         for c in m.userCues { ctx.fill(Path(CGRect(x: x(c.t), y: waveTop, width: 1.5, height: wh)), with: .color(DJ.hex(0xf5b84a))) }
-        // the chips: djay's label, or the number of bars where djay prints a number
+        // the tags: the name above, the number below
         if s.sections.isEmpty {
             ctx.draw(Text(s.sectionsNote.isEmpty ? "djay sections not read yet" : s.sectionsNote).font(.system(size: 12)).foregroundColor(DJ.grey),
-                     at: CGPoint(x: 6, y: h - chipH / 2 - 2), anchor: .leading)
+                     at: CGPoint(x: 6, y: st.numY + st.numH / 2), anchor: .leading)
         }
-        for sc in s.sections {
-            let a = x(sc.start) + 2, b = x(sc.end) - 2
-            guard b - a > 2 else { continue }
-            let r = CGRect(x: a, y: h - chipH - 2, width: b - a, height: chipH)
-            ctx.fill(Path(roundedRect: r, cornerRadius: 3), with: .color(DJ.chipBg(sc)))
-            if let sr = m.selRange, let k = s.sections.firstIndex(where: { $0.start == sc.start }), sr.contains(k) {
-                ctx.stroke(Path(roundedRect: r, cornerRadius: 3), with: .color(.white), lineWidth: 1.5)
-            }
-            let label = SecLabel.fit(s, sc, width: r.width, size: 15)
-            var c2 = ctx; c2.clip(to: Path(r))
-            c2.draw(Text(label).font(.system(size: 15, weight: .regular)).foregroundColor(DJ.chipText(sc)), at: CGPoint(x: r.midX, y: r.midY))
-        }
+        drawSectionTags(ctx, s.tags, width: w, style: st, x: x, selected: m.selRange)
         if let hx = hoverX, m.snapOn {
             let tt = m.snapped(Double(hx / w) * dur, bypass: false)
-            ctx.fill(Path(CGRect(x: x(tt) - 0.5, y: 0, width: 1, height: waveBottom)), with: .color(Color.white.opacity(0.35)))
+            ctx.fill(Path(CGRect(x: x(tt) - 0.5, y: lineY, width: 1, height: waveBottom - lineY)), with: .color(Color.white.opacity(0.35)))
         }
         // the playhead
         let p = x(clock.pos)
-        ctx.fill(Path(CGRect(x: p - 1, y: 0, width: 2, height: waveBottom)), with: .color(.white))
+        ctx.fill(Path(CGRect(x: p - 1, y: lineY, width: 2, height: waveBottom - lineY)), with: .color(.white))
         var tri = Path()
-        tri.move(to: CGPoint(x: p - 7, y: 0)); tri.addLine(to: CGPoint(x: p + 7, y: 0)); tri.addLine(to: CGPoint(x: p, y: 11)); tri.closeSubpath()
+        tri.move(to: CGPoint(x: p - 7, y: lineY - 2)); tri.addLine(to: CGPoint(x: p + 7, y: lineY - 2)); tri.addLine(to: CGPoint(x: p, y: lineY + 9)); tri.closeSubpath()
         ctx.fill(tri, with: .color(.black)); ctx.stroke(tri, with: .color(.white), lineWidth: 1.5)
     }
 }
@@ -467,6 +461,7 @@ struct DeckTopRow: View {
 struct SectionBar: View {
     @ObservedObject var m: AppModel
     @ObservedObject var clock: Clock
+    @State private var hoverX: CGFloat?
     var body: some View {
         GeometryReader { g in
             Canvas { ctx, size in draw(ctx, size) }
@@ -476,6 +471,11 @@ struct SectionBar: View {
                     let t = Double(p.x / max(1, g.size.width)) * m.duration
                     if let sec = s.sectionAt(t) { m.selectSection(sec.0, shift: Snap.shiftHeld) }
                 }
+                .onContinuousHover { ph in
+                    switch ph { case .active(let p): hoverX = p.x; case .ended: hoverX = nil }
+                }
+                .preference(key: TagHoverKey.self, value: deckHover(m, "bar", hoverX, g))
+                .accessibilityChildren { TagAccessibility(secs: m.song?.tags ?? [], duration: m.duration) { m.selectSection($0) } }
         }
         .background(DJ.deck)
     }
@@ -489,20 +489,18 @@ struct SectionBar: View {
                      at: CGPoint(x: 8, y: h / 2), anchor: .leading)
             return
         }
-        let sel = m.selRange
-        for (i, sc) in s.sections.enumerated() {
-            let a = x(sc.start) + 1.5, b = x(sc.end) - 1.5
-            guard b - a > 1 else { continue }
-            let r = CGRect(x: a, y: 3, width: b - a, height: h - 6)
-            let on = sel?.contains(i) == true
-            ctx.fill(Path(roundedRect: r, cornerRadius: 4), with: .color(on ? DJ.bright(sc).opacity(0.85) : DJ.chipBg(sc)))
-            if on { ctx.stroke(Path(roundedRect: r, cornerRadius: 4), with: .color(m.loopOn ? DJ.bar : .white), lineWidth: 2) }
-            let label = SecLabel.fit(s, sc, width: r.width, size: 13)
-            var c2 = ctx; c2.clip(to: Path(r))
-            c2.draw(Text(label).font(.system(size: 13, weight: on ? .bold : .regular)).foregroundColor(on ? .black : DJ.chipText(sc)),
-                    at: CGPoint(x: r.midX, y: r.midY))
-        }
+        let st = TagStyle(nameY: 2, nameH: 20, nameSize: 13, numY: 23, numH: 15, numSize: 11)
+        drawSectionTags(ctx, s.tags, width: w, style: st, x: x, selected: m.selRange, ring: m.loopOn ? DJ.bar : .white)
         let p = x(clock.pos)
         ctx.fill(Path(CGRect(x: p - 1, y: 0, width: 2, height: h)), with: .color(.white))
     }
+}
+
+/// the section under the pointer in a drawing that shows the whole song (the section bar, the overview)
+func deckHover(_ m: AppModel, _ place: String, _ hoverX: CGFloat?, _ g: GeometryProxy) -> TagHoverInfo? {
+    guard let s = m.song, m.duration > 0 else { return nil }
+    let w = max(1, g.size.width)
+    guard let hx = hoverX ?? m.testHoverX(place, s.tags, w, { CGFloat($0 / m.duration) * w }) else { return nil }
+    let t = Double(hx / w) * m.duration
+    return s.tags.first { t >= $0.sec.start && t < $0.sec.end }?.hover(at: hx, frame: g.frame(in: .named("tagHost")))
 }

@@ -143,13 +143,15 @@ struct BetaReading {
 
 struct BetaDisplay: View {
     @ObservedObject var m: AppModel
+    @ObservedObject var clock: Clock      // v9: a click, a snap or a seek while paused redraws the display too
     @ObservedObject var st = BetaSettings.shared
     var floating = false
     var body: some View {
         let k = CGFloat(st.scale)
         HStack(spacing: 6 * k) {
-            TimelineView(.animation(minimumInterval: 1.0 / 60)) { _ in
-                Canvas { ctx, size in draw(ctx, size, k) }
+            let pos = clock.pos
+            TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !m.playing)) { tl in
+                Canvas { ctx, size in draw(ctx, size, k, at: m.playing && m.mainInPlayer ? m.player.position : pos, frame: tl.date) }
             }
             .frame(width: 430 * k, height: 78 * k)
             .contentShape(Rectangle())
@@ -187,7 +189,7 @@ struct BetaDisplay: View {
         }.buttonStyle(.plain).focusable(false)
     }
 
-    func draw(_ ctx: GraphicsContext, _ size: CGSize, _ k: CGFloat) {
+    func draw(_ ctx: GraphicsContext, _ size: CGSize, _ k: CGFloat, at t: Double, frame: Date) {
         let W = size.width, H = size.height
         // the bezel and the glass
         let outer = CGRect(x: 0, y: 0, width: W, height: H)
@@ -201,7 +203,6 @@ struct BetaDisplay: View {
         refl.addLine(to: CGPoint(x: glass.maxX, y: glass.minY + glass.height * 0.32)); refl.addLine(to: CGPoint(x: glass.minX, y: glass.minY + glass.height * 0.46)); refl.closeSubpath()
         ctx.fill(refl, with: .color(Color.white.opacity(0.025)))
 
-        let t = m.mainInPlayer ? m.player.position : m.clock.pos
         let r = BetaReading.at(t, m: m, fps: st.fps, mode: st.mode)
 
         // the lamps, two columns at the left
@@ -257,7 +258,7 @@ final class BetaWindow: NSObject, NSWindowDelegate {
             p.titleVisibility = .hidden
             p.level = .floating; p.hidesOnDeactivate = false; p.isReleasedWhenClosed = false
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            let v = NSHostingView(rootView: SkinRoot(content: BetaDisplay(m: AppModel.shared, floating: true).padding(10).background(Color.black)))
+            let v = NSHostingView(rootView: SkinRoot(content: BetaDisplay(m: AppModel.shared, clock: AppModel.shared.clock, floating: true).padding(10).background(Color.black)))
             v.sizingOptions = [.preferredContentSize]
             p.contentView = v
             p.setFrameAutosaveName("SongAnalyzerBeta")

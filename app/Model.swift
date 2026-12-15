@@ -199,6 +199,15 @@ final class AppModel: ObservableObject {
         case "songs": showSongs = v != "off"
         case "verdict": saveVerdict(v)
         case "cue": addCue()
+        case "hover":                                   // hover:<bar|lane|overview|card>:<section from 1>[:left|right] | hover:off
+            let q = v.split(separator: ":").map(String.init)
+            hoverTest = q.count > 1 ? HoverTest(place: q[0], index: (Int(q[1]) ?? 1) - 1, edge: q.count > 2 ? q[2] : "") : nil
+        case "size":                                    // size:<w>x<h>: the main window (not under its minimum)
+            let q = v.split(separator: "x").compactMap { Double($0) }
+            if q.count == 2, let w = window {
+                let s = NSSize(width: max(w.minSize.width, q[0]), height: max(w.minSize.height, q[1]))
+                w.setFrame(NSRect(x: w.frame.minX, y: w.frame.maxY - s.height, width: s.width, height: s.height), display: true)
+            }
         case "history": if v == "off" { HistoryWindow.shared.window?.orderOut(nil) } else { HistoryWindow.shared.show() }
         case "preview": previewToggle((v as NSString).expandingTildeInPath)
         case "lib": if v.hasPrefix("add:") { LibraryStore.shared.add(URL(fileURLWithPath: (String(v.dropFirst(4)) as NSString).expandingTildeInPath)) }
@@ -247,8 +256,22 @@ final class AppModel: ObservableObject {
                 "crossfade_ms": Double(player.xfadeFrames) / sr * 1000]
     }
 
+    /// v9, tests: the hover label without moving his pointer
+    struct HoverTest { var place: String; var index: Int; var edge: String }
+    @Published var hoverTest: HoverTest?
+    func testHoverX(_ place: String, _ tags: [TagSection], _ w: CGFloat, _ x: (Double) -> CGFloat, path: String? = nil) -> CGFloat? {
+        guard let h = hoverTest, h.place == place, h.index >= 0, h.index < tags.count, path == nil || path == song?.audioPath else { return nil }
+        let a = max(0, x(tags[h.index].sec.start)), b = min(w, x(tags[h.index].sec.end))
+        guard b > a else { return nil }
+        return h.edge == "left" ? a + 1 : (h.edge == "right" ? b - 1 : (a + b) / 2)
+    }
+    private func countReport(_ t: [TagSection]) -> [[String: Any]] {
+        t.map { ["name": $0.name, "beats": $0.beats, "bars": $0.bars, "label": $0.spoken] }
+    }
+
     func writeState() {
         let st: [String: Any] = [
+            "counts_deck": countReport(song?.tags ?? []), "counts_card": countReport(song.flatMap { WaveCache.shared.waves[$0.audioPath]?.tags } ?? []),
             "version": VERSION, "song": song?.audioPath ?? NSNull(), "title": song?.title ?? "", "playing": player.playing,
             "position_s": player.position, "duration_s": duration, "loop": loopOn, "region": [regionA ?? -1, regionB ?? -1],
             "engine_running": player.engine.isRunning, "drone_on": droneOn, "drone_style": droneStyle, "drone_target": player.drone.target,

@@ -358,10 +358,11 @@ final class SongData {
 
     /// how many bars a section covers (djay prints this on chips it does not name)
     func bars(_ s: Sec) -> Int {
-        let n = downbeats.filter { $0 >= s.start - 0.05 && $0 < s.end - 0.05 }.count
-        if n > 0 { return n }
-        if let b = bpm, b > 0 { return max(1, Int(((s.end - s.start) / (240 / b)).rounded())) }
-        return 0
+        SectionCount.bars(start: s.start, end: s.end, downbeats: downbeats, bpm: bpm)
+    }
+    /// v9: the sections with their counts, made once; the deck, the overview and the library all read these
+    private(set) lazy var tags: [TagSection] = sections.map { s in
+        TagSection(sec: s, beats: SectionCount.beats(start: s.start, end: s.end, beats: beats, downbeats: downbeats, bpm: bpm), bars: bars(s))
     }
 }
 
