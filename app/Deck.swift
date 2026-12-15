@@ -374,7 +374,7 @@ struct Overview: View {
             guard b - a > 2 else { continue }
             let r = CGRect(x: a, y: h - chipH - 2, width: b - a, height: chipH)
             ctx.fill(Path(roundedRect: r, cornerRadius: 3), with: .color(DJ.chipBg(sc)))
-            if let r = m.selRange, let k = s.sections.firstIndex(where: { $0.start == sc.start }), r.contains(k) {
+            if let sr = m.selRange, let k = s.sections.firstIndex(where: { $0.start == sc.start }), sr.contains(k) {
                 ctx.stroke(Path(roundedRect: r, cornerRadius: 3), with: .color(.white), lineWidth: 1.5)
             }
             let label = sc.label.isEmpty ? "\(s.bars(sc))" : sc.label
