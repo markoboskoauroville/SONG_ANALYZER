@@ -91,7 +91,7 @@ final class AppModel: ObservableObject {
         rescan()
         log("\(APP_NAME) v\(VERSION) · djay Pro on the left, ours on the right")
         let last = initial ?? UserDefaults.standard.string(forKey: "lastSong")
-        if let p = last, FileManager.default.fileExists(atPath: p) { open(path: p) }
+        if let p = last, FileManager.default.fileExists(atPath: p) { open(path: p, record: initial != nil) }   // the restored last song is not a new open
     }
 
     func rescan() {
