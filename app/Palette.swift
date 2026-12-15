@@ -224,6 +224,7 @@ final class PaletteWindow: NSObject, NSWindowDelegate {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 700), styleMask: [.titled, .closable, .resizable, .miniaturizable],
                              backing: .buffered, defer: false)
             w.title = "Section colours · SongAnalyzer (Mantra)"
+            w.titleVisibility = .hidden
             w.isReleasedWhenClosed = false
             w.contentView = hosted(PaletteEditor(store: PaletteStore.shared))
             w.setFrameAutosaveName("SongAnalyzerPalette")

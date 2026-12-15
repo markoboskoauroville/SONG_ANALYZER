@@ -254,6 +254,7 @@ final class BetaWindow: NSObject, NSWindowDelegate {
             let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 560, height: 110), styleMask: [.titled, .closable, .resizable, .utilityWindow, .nonactivatingPanel],
                             backing: .buffered, defer: false)
             p.title = "Display · SongAnalyzer (Mantra)"
+            p.titleVisibility = .hidden
             p.level = .floating; p.hidesOnDeactivate = false; p.isReleasedWhenClosed = false
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             let v = NSHostingView(rootView: SkinRoot(content: BetaDisplay(m: AppModel.shared, floating: true).padding(10).background(Color.black)))
