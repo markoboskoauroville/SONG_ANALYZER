@@ -102,6 +102,10 @@ struct DjayPanel: View {
                     BenchButton(label: "LOAD DECK 1", color: C.amber, enabled: m.song != nil && !m.djayBusy) { m.loadOnDeck() }
                 }
                 Text(mirror.status).font(mono(10)).foregroundColor(C.dim).lineLimit(1)
+                if !mirror.permitted {
+                    Button("allow direct capture") { mirror.askPermission() }.buttonStyle(.link).font(ui(10)).focusable(false)
+                        .help("System Settings › Privacy › Screen Recording › SongAnalyzer (Mantra): the picture then comes straight from ScreenCaptureKit")
+                }
             }
             ZStack {
                 Rectangle().fill(Color.black)
@@ -110,7 +114,7 @@ struct DjayPanel: View {
                 } else {
                     VStack(spacing: 10) {
                         Text(mirror.status).font(ui(14)).foregroundColor(C.dim)
-                        if !mirror.permitted {
+                        if !mirror.permitted && mirror.image == nil {
                             BenchButton(label: "ALLOW SCREEN RECORDING", color: C.amber) { mirror.askPermission() }
                             Text("System Settings › Privacy › Screen Recording › SongAnalyzer (Mantra), once").font(ui(11)).foregroundColor(C.dim)
                         }
@@ -653,6 +657,6 @@ struct LogView: View {
         .background(C.panel)
     }
     func colour(_ s: String) -> Color {
-        switch s { case "ERROR": return C.red; case "DJAY": return C.amber; case "MARKO": return C.green; default: return C.accent }
+        switch s { case "ERROR": return C.red; case "DJAY": return C.amber; case "MARKO": return C.green; case "API": return Look.second; default: return C.accent }
     }
 }

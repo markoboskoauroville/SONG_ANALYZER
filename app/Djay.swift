@@ -5,6 +5,7 @@
 import AppKit
 import ScreenCaptureKit
 import CoreGraphics
+import ImageIO
 
 final class DjayMirror: ObservableObject {
     @Published var image: CGImage?
@@ -42,12 +43,52 @@ final class DjayMirror: ObservableObject {
 
     func tick() {
         guard live, !busy else { return }
+        // nothing is captured while the window is hidden, minimised or covered
+        if image != nil, let w = AppModel.shared.window, !w.occlusionState.contains(.visible) { return }
         permitted = CGPreflightScreenCaptureAccess()
         guard djayRunning else { status = "djay Pro is not running"; image = nil; return }
         busy = true
+        if !permitted {
+            // no Screen Recording permission for this app (yet): Macro Recorder, which has it, captures djay's window for us
+            // (`macro capture-window`, that one window's own pixels, also on another Space; ~0.3 s)
+            viaMacro()
+            return
+        }
         Task { [weak self] in
             await self?.capture()
             await MainActor.run { self?.busy = false }
+        }
+    }
+
+    private var lastMacro = Date.distantPast
+    let macroOut = NSTemporaryDirectory() + "songanalyzer_djay.png"
+    private func viaMacro() {
+        guard Date().timeIntervalSince(lastMacro) > 1.4 else { busy = false; return }
+        lastMacro = Date()
+        let out = macroOut
+        let name = appName
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/sh")
+            p.arguments = ["-c", "exec \"$HOME/.local/bin/macro\" capture-window \"$1\" \"$2\"", "sh", name, out]
+            p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+            var img: CGImage?
+            if (try? p.run()) != nil {
+                p.waitUntilExit()
+                if let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: out) as CFURL, nil) {
+                    img = CGImageSourceCreateImageAtIndex(src, 0, nil)
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.busy = false
+                if let img {
+                    self.image = img
+                    self.status = "live via Macro Recorder · \(img.width)×\(img.height) (this app has no Screen Recording permission)"
+                } else {
+                    self.status = "Screen Recording permission needed (Macro Recorder could not capture either)"
+                }
+            }
         }
     }
 

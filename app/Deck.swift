@@ -17,8 +17,8 @@ enum DJ {
     static let line = hex(0x2c2c2e)
     static let text = Color.white
     static let grey = hex(0x8e8e93)
-    static let beat = hex(0x48484a)
-    static let bar = hex(0xcdbd2c)
+    static let beat = hex(0x6c6c6e)
+    static let bar = hex(0xd9cb2e)
     static let blue = hex(0x2f8cff)
 
     static func hue(of hexStr: String) -> Double? {
@@ -52,11 +52,11 @@ enum DJ {
         let (h, sat) = sectionHue(s); return Color(hue: h, saturation: sat * 0.7, brightness: 0.2)
     }
     static func chipText(_ s: Sec) -> Color { let (h, sat) = sectionHue(s); return Color(hue: h, saturation: sat * 0.75, brightness: sat == 0 ? 0.7 : 1.0) }
-    /// the key in the colour of its place on the Camelot wheel (djay shows 8B in pink-magenta)
+    /// the key in the colour of its number on the Camelot wheel, as djay prints it (Mixed In Key's wheel: 4B yellow, 8B magenta)
+    static let camelotHue: [Double] = [0, 170, 125, 85, 46, 28, 10, 345, 310, 280, 250, 220, 195]
     static func keyColour(_ k: MKey?) -> Color {
         guard let k else { return grey }
-        let h = (315.0 + Double(k.camelotNumber - 8) * 30).truncatingRemainder(dividingBy: 360)
-        return Color(hue: (h < 0 ? h + 360 : h) / 360, saturation: k.minor ? 0.55 : 0.62, brightness: 0.95)
+        return Color(hue: camelotHue[k.camelotNumber] / 360, saturation: 0.82, brightness: 0.95)
     }
     // 3-BAND colours
     static let low = hex(0x2f6dff)
@@ -75,18 +75,29 @@ func drawColumn(_ ctx: GraphicsContext, x: CGFloat, w: CGFloat, mid: CGFloat, h:
                 mode: String, fromBottom: Bool = false) {
     let full = CGFloat(min(1, c.env * 1.1)) * h
     let tot = max(0.001, c.lo + c.mi + c.hi)
-    let hl = full, hm = full * CGFloat(min(1, (c.mi + c.hi) / tot)), hh = full * CGFloat(min(1, c.hi / tot))
-    let (cl, cm, ch): (Color, Color, Color) = {
-        if mode == "3-BAND" { return (DJ.low, DJ.mid, DJ.high) }
-        let b = colour ?? DJ.blue
-        return (b.opacity(0.45), b.opacity(0.85), Color.white.opacity(0.55))
-    }()
     func rect(_ hh: CGFloat) -> CGRect {
         fromBottom ? CGRect(x: x, y: mid + h / 2 - hh, width: w, height: hh) : CGRect(x: x, y: mid - hh / 2, width: w, height: hh)
     }
-    ctx.fill(Path(rect(max(1, hl))), with: .color(cl))
-    ctx.fill(Path(rect(hm)), with: .color(cm))
-    if mode == "3-BAND" || hh > 2 { ctx.fill(Path(rect(hh * (mode == "3-BAND" ? 1 : 0.6))), with: .color(ch)) }
+    if mode == "3-BAND" {
+        let hm = full * CGFloat(min(1, (c.mi + c.hi) / tot)), hh = full * CGFloat(min(1, c.hi / tot))
+        ctx.fill(Path(rect(max(1, full))), with: .color(DJ.low))
+        ctx.fill(Path(rect(hm)), with: .color(DJ.mid))
+        ctx.fill(Path(rect(hh)), with: .color(DJ.high))
+        return
+    }
+    // djay's look: the body in the section's colour, the transient (high-band) part pale on top of it
+    let b = colour ?? Color(white: 0.85)
+    let body = full * CGFloat(min(1, (c.lo + c.mi) / tot * 0.9 + 0.25))
+    ctx.fill(Path(rect(max(1, full))), with: .color(b.opacity(0.55)))
+    ctx.fill(Path(rect(max(1, body))), with: .color(b.opacity(0.9)))
+    let pale = full * CGFloat(min(1, c.hi / tot * 1.4))
+    if pale > 1.5 {
+        if fromBottom {
+            ctx.fill(Path(CGRect(x: x, y: mid + h / 2 - full, width: w, height: min(full, pale * 0.45))), with: .color(Color.white.opacity(0.35)))
+        } else {
+            ctx.fill(Path(rect(pale * 0.7)), with: .color(Color.white.opacity(0.42)))
+        }
+    }
 }
 
 // ---------------------------------------------------------------- the zoomed, scrolling waveform (djay's top lane)
@@ -151,7 +162,7 @@ struct ZoomLane: View {
         for (t, n) in bars {
             ctx.fill(Path(CGRect(x: x(t), y: top, width: 1.2, height: h - top - 4)), with: .color(DJ.bar))
             if n % every == 0 || n == 1 || n < 0 && (-n) % every == 0 {
-                ctx.draw(Text("\(n)").font(.system(size: 13, weight: .regular)).foregroundColor(.white), at: CGPoint(x: x(t) + 4, y: top + 7), anchor: .leading)
+                ctx.draw(Text("\(n)").font(.system(size: 15, weight: .regular)).foregroundColor(Color(white: 0.86)), at: CGPoint(x: x(t) + 4, y: top + 8), anchor: .leading)
             }
         }
         // the loop region
@@ -160,7 +171,7 @@ struct ZoomLane: View {
         }
         // the waveform, in each section's colour (djay's look) or the three band colours
         let mid = waveTop + (h - waveTop - 4) / 2
-        let wh = (h - waveTop - 8)
+        let wh = min(h - waveTop - 8, max(60, (h - waveTop) * 0.62))
         let step: CGFloat = 2
         var px: CGFloat = 0
         let dur = s.duration
@@ -178,15 +189,20 @@ struct ZoomLane: View {
         for (_, sc) in s.sections.enumerated() where sc.end >= t0 && sc.start <= t0 + span {
             let a = x(sc.start), b = x(sc.end)
             ctx.fill(Path(CGRect(x: a, y: 3, width: max(1, b - a), height: 2)), with: .color(DJ.bright(sc)))
+            for d in s.downbeats where d >= sc.start - 0.05 && d < sc.end && d >= t0 && d <= t0 + span {
+                ctx.fill(Path(CGRect(x: x(d), y: 3, width: 1.5, height: 6)), with: .color(DJ.bright(sc)))
+            }
             let label = sc.label.isEmpty ? sc.name : sc.name
             let txt = ctx.resolve(Text(label).font(.system(size: 13, weight: .medium)).foregroundColor(DJ.chipText(sc)))
             let ts = txt.measure(in: CGSize(width: 300, height: 30))
             let cx = a + 14
             let r = CGRect(x: cx, y: top - 2, width: ts.width + 8, height: 18)
             ctx.fill(Path(roundedRect: r, cornerRadius: 3), with: .color(DJ.chipBg(sc)))
+            ctx.stroke(Path(roundedRect: r, cornerRadius: 3), with: .color(DJ.bright(sc).opacity(0.7)), lineWidth: 1)
             ctx.draw(txt, at: CGPoint(x: r.minX + 4, y: r.midY), anchor: .leading)
             var tri = Path()
             tri.move(to: CGPoint(x: a - 7, y: top - 1)); tri.addLine(to: CGPoint(x: a + 7, y: top - 1)); tri.addLine(to: CGPoint(x: a, y: top + 11)); tri.closeSubpath()
+            ctx.fill(tri, with: .color(DJ.chipBg(sc)))
             ctx.stroke(tri, with: .color(DJ.bright(sc)), lineWidth: 1.6)
         }
         // cues: djay's (blue triangles) and Marko's own (amber)
@@ -200,7 +216,7 @@ struct ZoomLane: View {
         ctx.fill(Path(CGRect(x: ph - 0.75, y: top - 4, width: 1.5, height: h - top + 2)), with: .color(.white))
         var tri = Path()
         tri.move(to: CGPoint(x: ph - 9, y: top - 6)); tri.addLine(to: CGPoint(x: ph + 9, y: top - 6)); tri.addLine(to: CGPoint(x: ph, y: top + 8)); tri.closeSubpath()
-        ctx.fill(tri, with: .color(.black)); ctx.stroke(tri, with: .color(.white), lineWidth: 1.8)
+        ctx.fill(tri, with: .color(Color(white: 0.35))); ctx.stroke(tri, with: .color(.white), lineWidth: 1.8)
     }
 
     func cueMark(_ ctx: GraphicsContext, _ x: CGFloat, _ top: CGFloat, _ c: Color) {
@@ -231,7 +247,7 @@ struct DeckInfo: View {
                 HStack(spacing: 12) {
                     Text(m.song?.artist ?? "").font(.system(size: 18)).foregroundColor(DJ.grey).lineLimit(1)
                     Rectangle().fill(DJ.line).frame(width: 1, height: 20)
-                    Text(m.song?.bpm.map { bpmText($0) + " BPM" } ?? "-- BPM").font(.system(size: 18)).foregroundColor(DJ.grey)
+                    Text(m.song?.bpm.map { String(format: "%.0f BPM", $0) } ?? "-- BPM").font(.system(size: 18)).foregroundColor(DJ.grey)
                 }
             }
             Spacer(minLength: 8)
@@ -339,7 +355,7 @@ struct Overview: View {
                      at: CGPoint(x: 6, y: h - chipH / 2 - 2), anchor: .leading)
         }
         for sc in s.sections {
-            let a = x(sc.start) + 1, b = x(sc.end) - 1
+            let a = x(sc.start) + 2, b = x(sc.end) - 2
             guard b - a > 2 else { continue }
             let r = CGRect(x: a, y: h - chipH - 2, width: b - a, height: chipH)
             ctx.fill(Path(roundedRect: r, cornerRadius: 3), with: .color(DJ.chipBg(sc)))
@@ -348,7 +364,7 @@ struct Overview: View {
             }
             let label = sc.label.isEmpty ? "\(s.bars(sc))" : sc.label
             var c2 = ctx; c2.clip(to: Path(r))
-            c2.draw(Text(label).font(.system(size: 14, weight: .regular)).foregroundColor(DJ.chipText(sc)), at: CGPoint(x: r.midX, y: r.midY))
+            c2.draw(Text(label).font(.system(size: 15, weight: .regular)).foregroundColor(DJ.chipText(sc)), at: CGPoint(x: r.midX, y: r.midY))
         }
         // the playhead
         let p = x(clock.pos)

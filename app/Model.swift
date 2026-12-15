@@ -18,6 +18,8 @@ struct LogLine: Identifiable {
 final class AppModel: ObservableObject {
     static let shared = AppModel()
     static let openNotification = Notification.Name("community.auroville.songanalyzer.open")
+    /// commands for tests and other programs, without the mouse or keys (object = "play", "seek:30", "drone:on" ...)
+    static let cmdNotification = Notification.Name("community.auroville.songanalyzer.cmd")
 
     weak var window: NSWindow?
     let player = Player()
@@ -77,6 +79,9 @@ final class AppModel: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(timer!, forMode: .common)
         Djayan.probe { [weak self] in self?.hasLoad = Djayan.hasLoad }
+        DistributedNotificationCenter.default().addObserver(forName: AppModel.cmdNotification, object: nil, queue: .main) { [weak self] n in
+            if let c = n.object as? String { self?.command(c) }
+        }
         rescan()
         log("\(APP_NAME) v\(VERSION) · djay Pro on the left, ours on the right")
         let last = initial ?? UserDefaults.standard.string(forKey: "lastSong")
@@ -132,6 +137,53 @@ final class AppModel: ObservableObject {
     }
 
     func reloadSidecar() { if let s = song { let t = clock.pos; open(path: s.audioPath); DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.seek(t) } } }
+
+    // ------------------------------------------------------------ commands (DistributedNotification) and the state file
+    // play | pause | seek:<s> | open:<path> | loop:<section index from 1> | loop:off | drone:on|off | style:ROOT+5TH|TRIAD|PAD
+    // vol:<0..1> | shift:<n> | rel:on|off | tab:DESK|COMPARE|VERDICTS | wave:SECTION|3-BAND | zoom:<s> | crop:FULL|DECKS|DECK 1
+    // songs:on|off | verdict:ok|wrong|unsure | cue:add | state.  Every command writes state.json next to songs.json.
+    func command(_ c: String) {
+        let parts = c.split(separator: ":", maxSplits: 1).map(String.init)
+        let k = parts[0], v = parts.count > 1 ? parts[1] : ""
+        log("command \(c)", "API")
+        switch k {
+        case "play": play()
+        case "pause": pause()
+        case "seek": seek(Double(v) ?? 0)
+        case "open": open(path: (v as NSString).expandingTildeInPath)
+        case "loop": if v == "off" { loopOn = false } else if let i = Int(v), let s = song, i >= 1, i <= s.sections.count { loopSection(s.sections[i - 1]) }
+        case "drone": droneOn = v != "off"
+        case "style": droneStyle = v
+        case "vol": droneVol = Double(v) ?? droneVol
+        case "shift": keyShift = Int(v) ?? 0
+        case "rel": relative = v == "on"
+        case "tab": tab = v
+        case "wave": waveMode = v
+        case "zoom": zoomSpan = max(3, min(120, Double(v) ?? zoomSpan))
+        case "crop": mirror.crop = v
+        case "songs": showSongs = v != "off"
+        case "verdict": saveVerdict(v)
+        case "cue": addCue()
+        default: break
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.writeState() }
+    }
+
+    func writeState() {
+        let st: [String: Any] = [
+            "version": VERSION, "song": song?.audioPath ?? NSNull(), "title": song?.title ?? "", "playing": player.playing,
+            "position_s": player.position, "duration_s": duration, "loop": loopOn, "region": [regionA ?? -1, regionB ?? -1],
+            "engine_running": player.engine.isRunning, "drone_on": droneOn, "drone_style": droneStyle, "drone_target": player.drone.target,
+            "drone_level": player.drone.level, "key_detected": detectedKey?.name ?? "", "key_heard": checkKey?.name ?? "",
+            "key_heard_camelot": checkKey?.camelot ?? "", "tab": tab, "wave": waveMode, "zoom_s": zoomSpan,
+            "sections_djay": song?.sections.count ?? 0, "waveform": song?.waveSource ?? "", "sidecar": song?.sidecarPath ?? NSNull(),
+            "mirror": mirror.status, "mirror_permitted": mirror.permitted, "has_load": hasLoad, "djay_busy": djayBusy,
+            "verdict": song.flatMap { store.notes[$0.audioPath]?.verdict?.verdict } ?? NSNull(), "user_cues": userCues.count,
+        ]
+        if let d = try? JSONSerialization.data(withJSONObject: st, options: [.prettyPrinted, .sortedKeys]) {
+            try? d.write(to: store.file.deletingLastPathComponent().appendingPathComponent("state.json"), options: .atomic)
+        }
+    }
 
     // ------------------------------------------------------------ transport
     func tick() {
