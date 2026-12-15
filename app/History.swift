@@ -86,6 +86,7 @@ struct RowWave {
     var duration: Double
     var sections: [Sec]
     var bars: [Int]               // bars per section (the chip number where djay prints no name)
+    var downbeats: [Double] = []  // v6: for SNAP on the row
 }
 
 final class WaveCache: ObservableObject {
@@ -106,7 +107,7 @@ final class WaveCache: ObservableObject {
     /// the opened song's overview, written once it is loaded (main thread: the song is not touched elsewhere then)
     func store(_ s: SongData) {
         guard s.count > 0, s.duration > 0 else { return }
-        let w = RowWave(cols: s.columns(WaveCache.columns), duration: s.duration, sections: s.sections, bars: s.sections.map { s.bars($0) })
+        let w = RowWave(cols: s.columns(WaveCache.columns), duration: s.duration, sections: s.sections, bars: s.sections.map { s.bars($0) }, downbeats: s.downbeats)
         waves[s.audioPath] = w
         missing.remove(s.audioPath)
         let f = cacheFile(s.audioPath)
@@ -123,7 +124,7 @@ final class WaveCache: ObservableObject {
             if w == nil, FileManager.default.fileExists(atPath: path + ".analysis.json") {
                 let s = SongData(audio: path)
                 if s.count > 0, s.duration > 0 {
-                    let r = RowWave(cols: s.columns(WaveCache.columns), duration: s.duration, sections: s.sections, bars: s.sections.map { s.bars($0) })
+                    let r = RowWave(cols: s.columns(WaveCache.columns), duration: s.duration, sections: s.sections, bars: s.sections.map { s.bars($0) }, downbeats: s.downbeats)
                     WaveCache.write(r, to: f)
                     w = r
                 }
@@ -143,7 +144,8 @@ final class WaveCache: ObservableObject {
         let secs: [[String: Any]] = zip(w.sections, w.bars).map { s, n in
             ["name": s.name, "label": s.label, "start": s.start, "end": s.end, "colour": s.colour ?? "", "bars": n]
         }
-        let j: [String: Any] = ["duration": w.duration, "cols": Data(b).base64EncodedString(), "sections": secs]
+        let j: [String: Any] = ["duration": w.duration, "cols": Data(b).base64EncodedString(), "sections": secs,
+                                "downbeats": w.downbeats.map { ($0 * 1000).rounded() / 1000 }]
         if let d = try? JSONSerialization.data(withJSONObject: j) { try? d.write(to: f, options: .atomic) }
     }
 
@@ -164,7 +166,8 @@ final class WaveCache: ObservableObject {
                             end: SongData.num(x["end"]) ?? 0, colour: c.isEmpty ? nil : c, source: "djay"))
             bars.append(Int(SongData.num(x["bars"]) ?? 0))
         }
-        return RowWave(cols: cols, duration: SongData.num(j["duration"]) ?? 0, sections: secs, bars: bars)
+        return RowWave(cols: cols, duration: SongData.num(j["duration"]) ?? 0, sections: secs, bars: bars,
+                       downbeats: (j["downbeats"] as? [Any] ?? []).compactMap { SongData.num($0) })
     }
 }
 
@@ -346,7 +349,9 @@ struct RowOverview: View {
                 .contentShape(Rectangle())
                 .onTapGesture(coordinateSpace: .local) { p in
                     guard let w, w.duration > 0 else { return }
-                    m.previewSeek(path, Double(p.x / max(1, g.size.width)) * w.duration)
+                    let t = Double(p.x / max(1, g.size.width)) * w.duration
+                    let pts = Snap.points(m.snapLevel, sections: w.sections, downbeats: w.downbeats, beats: [], duration: w.duration)
+                    m.previewSeek(path, (m.snapLevel == "Off" || Snap.bypass) ? t : Snap.nearest(t, in: pts))
                 }
         }
         .background(DJ.black.opacity(0.35))

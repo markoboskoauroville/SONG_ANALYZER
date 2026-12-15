@@ -41,6 +41,14 @@ final class AppModel: ObservableObject {
     @Published var lines: [LogLine] = []
     @Published var playing = false
     @Published var loopOn = false
+    // v6: SNAP (Ableton-like grid menu), JUMP quantise, the section selection (shift-click = a range)
+    @Published var snapLevel: String = UserDefaults.standard.string(forKey: "snapLevel") ?? "Bar" {
+        didSet { UserDefaults.standard.set(snapLevel, forKey: "snapLevel"); if snapLevel != "Off" { UserDefaults.standard.set(snapLevel, forKey: "snapLast") } }
+    }
+    @Published var jumpMode: String = UserDefaults.standard.string(forKey: "jumpMode") ?? "next beat" { didSet { UserDefaults.standard.set(jumpMode, forKey: "jumpMode") } }
+    @Published var selA: Int?
+    @Published var selB: Int?
+    var snapTest: [[String: Any]] = []
     @Published var regionA: Double?
     @Published var regionB: Double?
     @Published var zoomSpan: Double = UserDefaults.standard.object(forKey: "zoomSpan") as? Double ?? 16 {
@@ -117,13 +125,13 @@ final class AppModel: ObservableObject {
         if p.runModal() == .OK, let u = p.url { open(path: u.path) }
     }
 
-    func open(path: String, record: Bool = true) {
+    func open(path: String, record: Bool = true, then: (() -> Void)? = nil) {
         var p = path
         if p.hasSuffix(".analysis.json") { p = String(p.dropLast(".analysis.json".count)) }
         guard FileManager.default.fileExists(atPath: p) else { log("not found: \(p)", "ERROR"); return }
         pause()
         loading = true
-        loopOn = false; regionA = nil; regionB = nil; keyShift = 0; relative = false
+        loopOn = false; regionA = nil; regionB = nil; selA = nil; selB = nil; keyShift = 0; relative = false
         log("open \((p as NSString).lastPathComponent)", "MARKO")
         DispatchQueue.global(qos: .userInitiated).async {
             let s = SongData(audio: p)
@@ -141,6 +149,7 @@ final class AppModel: ObservableObject {
                 let k = s.key.map { "\($0.camelot) \($0.name)" } ?? "no key"
                 self.log("\(s.title) · \(s.bpm.map { String(format: "%.1f BPM", $0) } ?? "no BPM") · \(k) · sections \(s.sections.count) (djay) · waveform \(s.waveSource)" + (s.hasSidecar ? "" : " · NO SIDECAR: SEND TO DJAY makes one"))
                 self.applyDrone()
+                then?()
             }
         }
     }
@@ -160,7 +169,12 @@ final class AppModel: ObservableObject {
         case "pause": pause()
         case "seek": seek(Double(v) ?? 0)
         case "open": open(path: (v as NSString).expandingTildeInPath)
-        case "loop": if v == "off" { loopOn = false } else if let i = Int(v), let s = song, i >= 1, i <= s.sections.count { loopSection(s.sections[i - 1]) }
+        case "loop": if v == "off" { setLoop(false) } else if v == "on" { setLoop(true) } else if let i = Int(v), let s = song, i >= 1, i <= s.sections.count { loopSection(s.sections[i - 1]) }
+        case "select": let q = v.split(separator: ","); if let i = Int(q.first ?? "") { selectSection(i - 1, shift: q.count > 1) }
+        case "snap": snapLevel = v
+        case "jumpmode": jumpMode = v
+        case "songvol": songVol = Double(v) ?? songVol
+        case "snaptest": runSnapTest()
         case "drone": droneOn = v != "off"
         case "style": droneStyle = v
         case "vol": droneVol = Double(v) ?? droneVol
@@ -186,6 +200,41 @@ final class AppModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.writeState() }
     }
 
+    /// 10 random clicks per level against the grid: the snapped time must be a grid point and the nearest one (brute force)
+    func runSnapTest() {
+        guard let s = song else { return }
+        var out: [[String: Any]] = []
+        let keep = snapLevel
+        for lv in Snap.levels where lv != "Off" {
+            snapLevel = lv
+            let pts = s.snapPoints(lv)
+            var worst = 0.0, samples: [[Double]] = []
+            for _ in 0..<10 {
+                let t = Double.random(in: 0..<max(1, s.duration))
+                let got = snapped(t, bypass: false)
+                let best = pts.min { abs($0 - t) < abs($1 - t) } ?? t
+                let onGrid = pts.map { abs($0 - got) }.min() ?? 0
+                worst = max(worst, abs(got - best) * 1000, onGrid * 1000)
+                samples.append([(t * 1000).rounded() / 1000, (got * 1000).rounded() / 1000, (best * 1000).rounded() / 1000])
+            }
+            out.append(["level": lv, "points": pts.count, "worst_ms": worst, "clicks_t_snapped_nearest": samples])
+            log(String(format: "snaptest %@: %d grid points, 10 clicks, worst %.3f ms", lv, pts.count, worst), "API")
+        }
+        snapLevel = keep
+        snapTest = out
+    }
+
+    func loopReport() -> [String: Any] {
+        guard player.looping, let b = regionB, let a = regionA else { return [:] }
+        let sr = player.sampleRate
+        return ["section_start_s": a, "section_end_s": b, "loop_start_frame": player.loopA, "loop_end_frame": player.loopB,
+                "loop_end_error_ms": abs(Double(player.loopB) / sr - min(b, player.duration)) * 1000,
+                "loop_start_error_ms": abs(Double(player.loopA) / sr - a) * 1000,
+                "passes_played": player.loopPasses, "last_pass_end_frame": player.lastPassEnd,
+                "last_pass_end_error_ms": player.lastPassEnd < 0 ? -1 : abs(Double(player.lastPassEnd) / sr - min(b, player.duration)) * 1000,
+                "crossfade_ms": Double(player.xfadeFrames) / sr * 1000]
+    }
+
     func writeState() {
         let st: [String: Any] = [
             "version": VERSION, "song": song?.audioPath ?? NSNull(), "title": song?.title ?? "", "playing": player.playing,
@@ -195,7 +244,8 @@ final class AppModel: ObservableObject {
             "key_heard_camelot": checkKey?.camelot ?? "", "tab": tab, "wave": waveMode, "zoom_s": zoomSpan,
             "sections_djay": song?.sections.count ?? 0, "waveform": song?.waveSource ?? "", "sidecar": song?.sidecarPath ?? NSNull(),
             "mirror": mirror.status, "mirror_permitted": mirror.permitted, "has_load": hasLoad, "djay_busy": djayBusy,
-            "verdict": song.flatMap { store.notes[$0.audioPath]?.verdict?.verdict } ?? NSNull(), "user_cues": userCues.count, "player_path": playerPath ?? NSNull(), "history": HistoryStore.shared.entries.count, "queue": queue.count, "queue_index": queueIndex, "lib_source": LibraryModel.shared.source, "lib_rows": LibraryModel.shared.all.count, "lib_view": LibraryModel.shared.view,
+            "verdict": song.flatMap { store.notes[$0.audioPath]?.verdict?.verdict } ?? NSNull(), "user_cues": userCues.count, "player_path": playerPath ?? NSNull(), "snap": snapLevel, "jump": jumpMode, "grid": song?.gridSource ?? "",
+            "sel": [selA ?? -1, selB ?? -1], "snaptest": snapTest, "loop_test": loopReport(), "history": HistoryStore.shared.entries.count, "queue": queue.count, "queue_index": queueIndex, "lib_source": LibraryModel.shared.source, "lib_rows": LibraryModel.shared.all.count, "lib_view": LibraryModel.shared.view,
         ]
         if let d = try? JSONSerialization.data(withJSONObject: st, options: [.prettyPrinted, .sortedKeys]) {
             try? d.write(to: store.file.deletingLastPathComponent().appendingPathComponent("state.json"), options: .atomic)
@@ -211,10 +261,10 @@ final class AppModel: ObservableObject {
             if abs(p - previewClock.pos) > 0.0005 { previewClock.pos = p }
         }
         if player.playing {
-            if mainInPlayer, loopOn, let a = regionA, let b = regionB, b > a, p >= b - 0.005 { player.play(from: a) }
-            else if p >= player.duration - 0.02, player.duration > 0 {
+            if !player.looping, p >= player.duration - 0.02, player.duration > 0 {
                 player.pause(); player.seek(0)
-                if mainInPlayer { clock.pos = 0 } else { previewClock.pos = 0; if !queue.isEmpty { queueStep(1) } }
+                if mainInPlayer { clock.pos = 0; mainPausedAt = 0 } else { previewClock.pos = 0 }
+                if !queue.isEmpty { queueStep(1) }
             }
         }
         if playing != player.playing { playing = player.playing }
@@ -226,14 +276,14 @@ final class AppModel: ObservableObject {
         player.stop()
         do { try player.load(URL(fileURLWithPath: s.audioPath)); playerPath = s.audioPath } catch { log("cannot play: \(error.localizedDescription)", "ERROR"); return }
         player.seek(mainPausedAt)
+        if loopOn, let a = regionA, let b = regionB { player.setLoop(a, b) }
     }
 
     func togglePlay() { (player.playing && mainInPlayer) ? pause() : play() }
     func play() {
         guard song != nil else { return }
-        if !queue.isEmpty { queue = [] }
         ensureMain()
-        if loopOn, let a = regionA, let b = regionB, (clock.pos < a || clock.pos >= b) { player.play(from: a) } else { player.play() }
+        player.play()
         playing = true
         applyDrone()
     }
@@ -269,6 +319,11 @@ final class AppModel: ObservableObject {
         previewToggleInner(path)
     }
     private func startPreview(_ path: String) {
+        if !queue.isEmpty {        // v6: PLAY ALL plays in the main deck, so LOOP and the section bar work and a loop holds the queue
+            open(path: path, record: false) { [weak self] in self?.ensureMain(); self?.player.play(from: 0); self?.playing = true }
+            log("playing \(queueIndex + 1) of \(queue.count): \((path as NSString).lastPathComponent)", "MARKO")
+            return
+        }
         if mainInPlayer { mainPausedAt = player.position }
         player.stop()
         droneOn = false
@@ -294,13 +349,74 @@ final class AppModel: ObservableObject {
         player.seek(t); previewClock.pos = t
     }
 
-    /// a click on a section: loop it (again on the same section = loop off)
-    func loopSection(_ s: Sec) {
-        if loopOn, regionA == s.start, regionB == s.end { loopOn = false; log("loop off", "MARKO"); return }
-        regionA = s.start; regionB = s.end; loopOn = true
-        log(String(format: "loop %@ %@ – %@", s.name, mmss(s.start), mmss(s.end)), "MARKO")
+    // ------------------------------------------------------------ v6: snap, the section bar, the loop
+    var snapOn: Bool { snapLevel != "Off" }
+    /// t on the grid of the SNAP level (⌘ held = not snapped)
+    func snapped(_ t: Double, bypass: Bool = Snap.bypass) -> Double {
+        guard snapOn, !bypass, let s = song else { return t }
+        return Snap.nearest(t, in: s.snapPoints(snapLevel))
+    }
+    func seekSnapped(_ t: Double) { seek(snapped(t)) }
+    func toggleSnap() {
+        snapLevel = snapOn ? "Off" : (UserDefaults.standard.string(forKey: "snapLast") ?? "Bar")
+        log("SNAP \(snapLevel)", "MARKO")
+    }
+
+    var selRange: ClosedRange<Int>? {
+        guard let a = selA else { return nil }
+        let b = selB ?? a
+        return min(a, b)...max(a, b)
+    }
+
+    /// a chip of the section bar clicked. LOOP on: the section (range) is armed and loops when the playhead is in it.
+    /// LOOP off: jump to its start (now / next beat / next bar), play it once and go on. The selected chip again: released.
+    func selectSection(_ i: Int, shift: Bool = false) {
+        guard let s = song, i >= 0, i < s.sections.count else { return }
         ensureMain()
-        player.play(from: s.start); playing = true; applyDrone()
+        if shift, selA != nil { selB = i }
+        else if let r = selRange, r.lowerBound == i, r.upperBound == i {
+            selA = nil; selB = nil; regionA = nil; regionB = nil
+            if loopOn { player.releaseLoop() }
+            log("section released", "MARKO"); return
+        } else { selA = i; selB = i }
+        guard let r = selRange else { return }
+        regionA = s.sections[r.lowerBound].start; regionB = s.sections[r.upperBound].end
+        let name = r.count == 1 ? s.sections[i].name : "\(s.sections[r.lowerBound].name) … \(s.sections[r.upperBound].name)"
+        if loopOn {
+            player.armLoop(regionA!, regionB!)
+            log("loop armed: \(name) \(mmss(regionA)) – \(mmss(regionB))", "MARKO")
+        } else {
+            let to = regionA!
+            if player.playing {
+                let p = player.position
+                var when: Double? = nil
+                switch jumpMode {
+                case "next beat": when = Snap.next(p + 0.01, in: s.snapPoints("Beat"))
+                case "next bar": when = Snap.next(p + 0.01, in: s.snapPoints("Bar"))
+                default: when = nil
+                }
+                player.jump(to: to, at: when)
+                log("jump to \(name) at \(when.map { mmss($0) } ?? "once") (\(jumpMode))", "MARKO")
+            } else { seek(to); log("to \(name)", "MARKO") }
+        }
+    }
+
+    func setLoop(_ on: Bool) {
+        loopOn = on
+        if on {
+            if selA == nil, let i = song?.sectionAt(clock.pos)?.0 { selA = i; selB = i }
+            if let r = selRange, let s = song { regionA = s.sections[r.lowerBound].start; regionB = s.sections[r.upperBound].end }
+            ensureMain()
+            if let a = regionA, let b = regionB { player.armLoop(a, b); log("LOOP on \(mmss(a)) – \(mmss(b))", "MARKO") }
+        } else {
+            player.releaseLoop(); log("LOOP off: the song goes on", "MARKO")
+        }
+    }
+
+    /// the overview's chips and djay's list: the same as the section bar
+    func loopSection(_ s: Sec) {
+        guard let i = song?.sections.firstIndex(where: { $0.start == s.start && $0.end == s.end }) else { return }
+        selectSection(i, shift: Snap.shiftHeld)
     }
 
     func stepSection(_ d: Int) {
@@ -335,8 +451,9 @@ final class AppModel: ObservableObject {
     func setCues(_ c: [UserCue]) { guard let s = song else { return }; store.setCues(s.audioPath, title: s.title, c); objectWillChange.send() }
     func addCue() {
         var c = userCues
-        c.append(UserCue(id: UUID(), t: clock.pos, name: "Cue \(c.count + 1)"))
-        setCues(c); log("cue added at \(mmss(clock.pos))", "MARKO")
+        let t = snapped(clock.pos)
+        c.append(UserCue(id: UUID(), t: t, name: "Cue \(c.count + 1)"))
+        setCues(c); log("cue added at \(mmss(t))", "MARKO")
     }
 
     // ------------------------------------------------------------ djay

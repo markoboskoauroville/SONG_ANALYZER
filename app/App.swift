@@ -7,7 +7,7 @@
 import AppKit
 import SwiftUI
 
-let VERSION = 5
+let VERSION = 6
 let APP_NAME = "SongAnalyzer (Mantra)"
 
 @main
@@ -100,6 +100,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let fileMenu = NSMenu(title: "File")
         let open = NSMenuItem(title: "Open Song…", action: #selector(openSong), keyEquivalent: "o")
         open.target = self; fileMenu.addItem(open)
+        let snap = NSMenuItem(title: "Snap to Grid on / off", action: #selector(toggleSnap), keyEquivalent: "4")
+        snap.target = self; fileMenu.addItem(snap)
         let hist = NSMenuItem(title: "Library and History", action: #selector(showHistory), keyEquivalent: "y")
         hist.target = self; fileMenu.addItem(hist)
         fileItem.submenu = fileMenu
@@ -114,6 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc func openSong() { model.openPanel() }
+    @objc func toggleSnap() { model.toggleSnap() }
     @objc func showHistory() { HistoryWindow.shared.toggle() }
     @objc func checkUpdates() { Updater.checkAtStart(delay: 0, manual: true) }
 

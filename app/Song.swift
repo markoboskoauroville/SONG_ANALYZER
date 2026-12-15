@@ -112,6 +112,15 @@ final class SongData {
     let sources: [SourceValues]         // djay, ours, rekordbox, engine (those present)
     let cues: [Cue]
     let sectionsNote: String
+    let gridSource: String
+    private var snapCache: [String: [Double]] = [:]
+    /// the boundaries of a SNAP level (cached per level)
+    func snapPoints(_ level: String) -> [Double] {
+        if let c = snapCache[level] { return c }
+        let p = Snap.points(level, sections: sections, downbeats: downbeats, beats: beats, duration: duration)
+        snapCache[level] = p
+        return p
+    }
     // waveform
     var pps: Double = 100
     var count = 0
@@ -154,8 +163,13 @@ final class SongData {
         title = (d["title"] as? String) ?? (name as NSString).deletingPathExtension
         artist = (d["artist"] as? String) ?? ""
         duration = SongData.num(d["duration_s"]) ?? 0
-        beats = analysis?.beats ?? []
-        downbeats = analysis?.downbeats ?? []
+        // djay's grid when the sidecar carries it (beatgrid.beats_djay / downbeats_djay), else ours
+        let bg = d["beatgrid"] as? [String: Any] ?? [:]
+        let bD = (bg["beats_djay"] as? [Any] ?? []).compactMap { SongData.num($0) }
+        let dD = (bg["downbeats_djay"] as? [Any] ?? []).compactMap { SongData.num($0) }
+        beats = bD.isEmpty ? (analysis?.beats ?? []) : bD
+        downbeats = dD.isEmpty ? (analysis?.downbeats ?? []) : dD
+        gridSource = dD.isEmpty ? "ours" : "djay"
 
         // djay's sections (the song's sections)
         func secs(_ arr: Any?, _ src: String) -> [Sec] {

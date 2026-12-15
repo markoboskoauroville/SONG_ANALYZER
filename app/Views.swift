@@ -199,6 +199,8 @@ struct OursPanel: View {
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 // the deck, djay's look
                 VStack(spacing: 0) {
+                    DeckTopRow(m: m)
+                    SectionBar(m: m, clock: clock).frame(height: 30)
                     ZoomLane(m: m, clock: clock).frame(minHeight: 150, maxHeight: .infinity)
                     Rectangle().fill(DJ.line).frame(height: 1)
                     DeckInfo(m: m, clock: clock)
@@ -242,7 +244,7 @@ struct TransportRow: View {
             HStack(spacing: 6) {
                 BenchButton(label: "|◀") { m.seek(0) }
                 BenchButton(label: "LOOP", on: m.loopOn, color: C.amber, enabled: m.song?.sections.isEmpty == false) {
-                    if m.loopOn { m.loopOn = false } else if let s = m.song?.sectionAt(clock.pos)?.1 { m.loopSection(s) }
+                    m.setLoop(!m.loopOn)
                 }
             }
             VStack(alignment: .leading, spacing: 2) {

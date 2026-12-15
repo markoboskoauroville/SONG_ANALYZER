@@ -105,6 +105,7 @@ struct ZoomLane: View {
     @ObservedObject var m: AppModel
     @ObservedObject var clock: Clock
     @State private var dragFrom: Double?
+    @State private var hoverX: CGFloat?
 
     var body: some View {
         GeometryReader { g in
@@ -119,10 +120,15 @@ struct ZoomLane: View {
                     }
                     .onEnded { v in
                         if abs(v.translation.width) <= 3 {
-                            m.seek(clock.pos + (Double(v.location.x / max(1, g.size.width)) - 0.5) * m.zoomSpan)
+                            m.seekSnapped(clock.pos + (Double(v.location.x / max(1, g.size.width)) - 0.5) * m.zoomSpan)
+                        } else {
+                            m.seekSnapped(clock.pos)        // a scrub ends on the grid
                         }
                         dragFrom = nil
                     })
+                .onContinuousHover { ph in
+                    switch ph { case .active(let p): hoverX = p.x; case .ended: hoverX = nil }
+                }
         }
         .background(DJ.black)
     }
@@ -210,6 +216,11 @@ struct ZoomLane: View {
         for c in m.userCues where c.t >= t0 && c.t <= t0 + span {
             cueMark(ctx, x(c.t), top, DJ.hex(0xf5b84a))
             ctx.draw(Text(c.name).font(.system(size: 10, weight: .semibold)).foregroundColor(DJ.hex(0xf5b84a)), at: CGPoint(x: x(c.t) + 3, y: h - 10), anchor: .leading)
+        }
+        // SNAP: a faint marker where a click would land
+        if let hx = hoverX, m.snapOn {
+            let tt = m.snapped(t0 + Double(hx / w) * span, bypass: false)
+            ctx.fill(Path(CGRect(x: x(tt) - 0.5, y: top, width: 1, height: h - top)), with: .color(Color.white.opacity(0.35)))
         }
         // the playhead: djay's white line with the outlined triangle on top
         let ph = w / 2
@@ -300,6 +311,7 @@ func bpmText(_ b: Double) -> String { abs(b - b.rounded()) < 0.05 ? String(forma
 struct Overview: View {
     @ObservedObject var m: AppModel
     @ObservedObject var clock: Clock
+    @State private var hoverX: CGFloat?
     let chipH: CGFloat = 24
 
     var body: some View {
@@ -311,8 +323,11 @@ struct Overview: View {
                     .onTapGesture(coordinateSpace: .local) { p in
                         guard m.duration > 0 else { return }
                         let t = Double(p.x / w) * m.duration
-                        if p.y > h - chipH - 2, let s = m.song, let sec = s.sectionAt(t) { m.loopSection(sec.1) }
-                        else { m.seek(t) }
+                        if p.y > h - chipH - 2, let s = m.song, let sec = s.sectionAt(t) { m.selectSection(sec.0, shift: Snap.shiftHeld) }
+                        else { m.seekSnapped(t) }
+                    }
+                    .onContinuousHover { ph in
+                        switch ph { case .active(let p): hoverX = p.x; case .ended: hoverX = nil }
                     }
             }
         }
@@ -359,12 +374,16 @@ struct Overview: View {
             guard b - a > 2 else { continue }
             let r = CGRect(x: a, y: h - chipH - 2, width: b - a, height: chipH)
             ctx.fill(Path(roundedRect: r, cornerRadius: 3), with: .color(DJ.chipBg(sc)))
-            if m.loopOn, m.regionA == sc.start, m.regionB == sc.end {
+            if let r = m.selRange, let k = s.sections.firstIndex(where: { $0.start == sc.start }), r.contains(k) {
                 ctx.stroke(Path(roundedRect: r, cornerRadius: 3), with: .color(.white), lineWidth: 1.5)
             }
             let label = sc.label.isEmpty ? "\(s.bars(sc))" : sc.label
             var c2 = ctx; c2.clip(to: Path(r))
             c2.draw(Text(label).font(.system(size: 15, weight: .regular)).foregroundColor(DJ.chipText(sc)), at: CGPoint(x: r.midX, y: r.midY))
+        }
+        if let hx = hoverX, m.snapOn {
+            let tt = m.snapped(Double(hx / w) * dur, bypass: false)
+            ctx.fill(Path(CGRect(x: x(tt) - 0.5, y: 0, width: 1, height: waveBottom)), with: .color(Color.white.opacity(0.35)))
         }
         // the playhead
         let p = x(clock.pos)
@@ -404,5 +423,90 @@ struct PhraseBox: View {
         let bl = s.bpm.map { 240 / $0 } ?? 2
         let bars = Int(((next.start - t) / bl).rounded(.up))
         return ("-\(max(1, bars))", cur?.name ?? "")
+    }
+}
+
+
+// ---------------------------------------------------------------- v6: the SNAP menu (upper left, like Ableton's grid menu) and JUMP
+struct DeckTopRow: View {
+    @ObservedObject var m: AppModel
+    var body: some View {
+        HStack(spacing: 10) {
+            Menu {
+                ForEach(Snap.levels, id: \.self) { l in
+                    Button { m.snapLevel = l } label: { Text(l == m.snapLevel ? "✓ \(l)" : "   \(l)") }
+                }
+                Divider()
+                Text("⌘4 snap on / off · hold ⌘ while clicking: no snap")
+            } label: {
+                Text("SNAP: \(m.snapLevel)").font(.system(size: 12, weight: .semibold)).foregroundColor(m.snapOn ? DJ.bar : DJ.grey)
+            }
+            .menuStyle(.borderlessButton).fixedSize().focusable(false)
+            .help("SNAP: a click or the end of a scrub lands on the nearest section / phrase / bar / beat (⌘4 on/off, ⌘ held = free)")
+            Menu {
+                ForEach(["immediately", "next beat", "next bar"], id: \.self) { j in
+                    Button { m.jumpMode = j } label: { Text(j == m.jumpMode ? "✓ \(j)" : "   \(j)") }
+                }
+            } label: {
+                Text("JUMP: \(m.jumpMode)").font(.system(size: 12, weight: .semibold)).foregroundColor(DJ.grey)
+            }
+            .menuStyle(.borderlessButton).fixedSize().focusable(false)
+            .help("LOOP off: a section clicked is played from its start at this moment, once, then the song goes on")
+            Text("grid: \(m.song?.gridSource ?? "–")").font(.system(size: 11)).foregroundColor(DJ.grey)
+            Spacer()
+            if let r = m.selRange, let s = m.song {
+                Text((m.loopOn ? "LOOP " : "SELECTED ") + (r.count == 1 ? s.sections[r.lowerBound].name : "\(r.count) sections"))
+                    .font(.system(size: 12, weight: .bold)).foregroundColor(m.loopOn ? DJ.bar : DJ.text)
+            }
+            Text("click = select · shift-click = range").font(.system(size: 10)).foregroundColor(DJ.grey)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 4)
+        .background(DJ.deck2)
+    }
+}
+
+// ---------------------------------------------------------------- v6: the SECTION BAR above the zoomed lane
+// Marko: "there is a top bar with song sections, I can click on section, and it's selected, and when it comes to section, it's
+// looping, if loop is enabled. If not, then you just jump to that section, play it once, and go forward."
+struct SectionBar: View {
+    @ObservedObject var m: AppModel
+    @ObservedObject var clock: Clock
+    var body: some View {
+        GeometryReader { g in
+            Canvas { ctx, size in draw(ctx, size) }
+                .contentShape(Rectangle())
+                .onTapGesture(coordinateSpace: .local) { p in
+                    guard let s = m.song, m.duration > 0 else { return }
+                    let t = Double(p.x / max(1, g.size.width)) * m.duration
+                    if let sec = s.sectionAt(t) { m.selectSection(sec.0, shift: Snap.shiftHeld) }
+                }
+        }
+        .background(DJ.deck)
+    }
+
+    func draw(_ ctx: GraphicsContext, _ size: CGSize) {
+        guard let s = m.song, m.duration > 0 else { return }
+        let w = size.width, h = size.height
+        func x(_ t: Double) -> CGFloat { CGFloat(t / m.duration) * w }
+        if s.sections.isEmpty {
+            ctx.draw(Text(s.sectionsNote.isEmpty ? "djay sections not read yet" : s.sectionsNote).font(.system(size: 12)).foregroundColor(DJ.grey),
+                     at: CGPoint(x: 8, y: h / 2), anchor: .leading)
+            return
+        }
+        let sel = m.selRange
+        for (i, sc) in s.sections.enumerated() {
+            let a = x(sc.start) + 1.5, b = x(sc.end) - 1.5
+            guard b - a > 1 else { continue }
+            let r = CGRect(x: a, y: 3, width: b - a, height: h - 6)
+            let on = sel?.contains(i) == true
+            ctx.fill(Path(roundedRect: r, cornerRadius: 4), with: .color(on ? DJ.bright(sc).opacity(0.85) : DJ.chipBg(sc)))
+            if on { ctx.stroke(Path(roundedRect: r, cornerRadius: 4), with: .color(m.loopOn ? DJ.bar : .white), lineWidth: 2) }
+            let label = sc.label.isEmpty ? "\(s.bars(sc))" : sc.label
+            var c2 = ctx; c2.clip(to: Path(r))
+            c2.draw(Text(label).font(.system(size: 13, weight: on ? .bold : .regular)).foregroundColor(on ? .black : DJ.chipText(sc)),
+                    at: CGPoint(x: r.midX, y: r.midY))
+        }
+        let p = x(clock.pos)
+        ctx.fill(Path(CGRect(x: p - 1, y: 0, width: 2, height: h)), with: .color(.white))
     }
 }
