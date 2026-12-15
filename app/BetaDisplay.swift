@@ -54,31 +54,31 @@ enum LED {
     static func draw(_ ctx: GraphicsContext, _ text: String, at origin: CGPoint, digitH h: CGFloat, colonsLit: Bool) -> CGFloat {
         let w = h * 0.56, gap = h * 0.16
         var x = origin.x
-        var lit = Path(), ghost = Path()
+        var litP = Path(), ghostP = Path()
         for ch in text {
             if ch == ":" {
                 let d = h * 0.11
                 let c1 = CGRect(x: x + gap * 0.2, y: origin.y + h * 0.28, width: d, height: d)
                 let c2 = CGRect(x: x + gap * 0.2, y: origin.y + h * 0.66, width: d, height: d)
-                if colonsLit { lit.addEllipse(in: c1); lit.addEllipse(in: c2) } else { ghost.addEllipse(in: c1); ghost.addEllipse(in: c2) }
+                if colonsLit { litP.addEllipse(in: c1); litP.addEllipse(in: c2) } else { ghostP.addEllipse(in: c1); ghostP.addEllipse(in: c2) }
                 x += d + gap * 0.6
                 continue
             }
             if ch == "." {
                 let d = h * 0.11
-                lit.addEllipse(in: CGRect(x: x - gap * 0.75, y: origin.y + h - d, width: d, height: d))
+                litP.addEllipse(in: CGRect(x: x - gap * 0.75, y: origin.y + h - d, width: d, height: d))
                 continue
             }
             let segs = segments(CGRect(x: x, y: origin.y, width: w, height: h))
-            let on = Set(map[ch] ?? [])
-            for (i, p) in segs.enumerated() { if on.contains(i) { lit.addPath(p) } else { ghost.addPath(p) } }
+            let onSet = Set(map[ch] ?? [])
+            for (i, p) in segs.enumerated() { if onSet.contains(i) { litP.addPath(p) } else { ghostP.addPath(p) } }
             x += w + gap
         }
-        ctx.fill(ghost, with: .color(ghost))
+        ctx.fill(ghostP, with: .color(LED.ghost))
         var glow = ctx
         glow.addFilter(.blur(radius: h * 0.09))
-        glow.fill(lit, with: .color(on.opacity(0.75)))
-        ctx.fill(lit, with: .color(on))
+        glow.fill(litP, with: .color(LED.on.opacity(0.75)))
+        ctx.fill(litP, with: .color(LED.on))
         return x - origin.x
     }
     static func width(_ text: String, digitH h: CGFloat) -> CGFloat {
