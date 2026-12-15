@@ -7,7 +7,7 @@
 import AppKit
 import SwiftUI
 
-let VERSION = 2
+let VERSION = 3
 let APP_NAME = "SongAnalyzer (Mantra)"
 
 @main
@@ -100,6 +100,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let fileMenu = NSMenu(title: "File")
         let open = NSMenuItem(title: "Open Song…", action: #selector(openSong), keyEquivalent: "o")
         open.target = self; fileMenu.addItem(open)
+        let hist = NSMenuItem(title: "History", action: #selector(showHistory), keyEquivalent: "y")
+        hist.target = self; fileMenu.addItem(hist)
         fileItem.submenu = fileMenu
         let editItem = NSMenuItem(); main.addItem(editItem)
         let editMenu = NSMenu(title: "Edit")
@@ -112,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc func openSong() { model.openPanel() }
+    @objc func showHistory() { HistoryWindow.shared.toggle() }
     @objc func checkUpdates() { Updater.checkAtStart(delay: 0, manual: true) }
 
     /// one title only (MANTRA_MANIFEST modules/one-title-only.md): the system title is never drawn
@@ -129,7 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowDidResize(_ n: Notification) { enforceOneTitle() }
     func windowDidEnterFullScreen(_ n: Notification) { enforceOneTitle() }
     func windowDidExitFullScreen(_ n: Notification) { enforceOneTitle() }
-    func windowWillClose(_ n: Notification) { model.player.stop(); DispatchQueue.main.async { NSApp.terminate(nil) } }
+    func windowWillClose(_ n: Notification) { guard (n.object as? NSWindow) === window else { return }; model.player.stop(); DispatchQueue.main.async { NSApp.terminate(nil) } }
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ n: Notification) { model.player.stop(); model.mirror.stop() }
 }

@@ -25,6 +25,11 @@ final class AppModel: ObservableObject {
     let player = Player()
     let mirror = DjayMirror()
     let clock = Clock()
+    /// the History window's playhead (the row that is playing)
+    let previewClock = Clock()
+    /// which file is in the ONE player: the main song or a History row (Marko, 15.12.2026: only the look is many decks)
+    @Published var playerPath: String?
+    private var mainPausedAt: Double = 0
     let store = NoteStore()
 
     @Published var song: SongData?
@@ -70,7 +75,8 @@ final class AppModel: ObservableObject {
         k = k.shifted(keyShift)
         return relative ? k.relative : k
     }
-    var duration: Double { max(song?.duration ?? 0, player.duration) }
+    var duration: Double { song?.duration ?? 0 }
+    var mainInPlayer: Bool { song != nil && playerPath == song?.audioPath }
 
     // ------------------------------------------------------------ start
     func start(initial: String?) {
@@ -111,7 +117,7 @@ final class AppModel: ObservableObject {
         if p.runModal() == .OK, let u = p.url { open(path: u.path) }
     }
 
-    func open(path: String) {
+    func open(path: String, record: Bool = true) {
         var p = path
         if p.hasSuffix(".analysis.json") { p = String(p.dropLast(".analysis.json".count)) }
         guard FileManager.default.fileExists(atPath: p) else { log("not found: \(p)", "ERROR"); return }
@@ -123,8 +129,11 @@ final class AppModel: ObservableObject {
             let s = SongData(audio: p)
             if s.count == 0 { s.computeWaveformIfMissing() }
             DispatchQueue.main.async {
-                do { try self.player.load(URL(fileURLWithPath: p)) } catch { self.log("cannot play: \(error.localizedDescription)", "ERROR") }
+                do { try self.player.load(URL(fileURLWithPath: p)); self.playerPath = p } catch { self.log("cannot play: \(error.localizedDescription)", "ERROR") }
                 if s.duration <= 0 { s.duration = self.player.duration }
+                self.mainPausedAt = 0
+                if record { HistoryStore.shared.record(s) }
+                WaveCache.shared.store(s)
                 self.song = s
                 self.loading = false
                 self.clock.pos = 0
@@ -136,7 +145,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func reloadSidecar() { if let s = song { let t = clock.pos; open(path: s.audioPath); DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.seek(t) } } }
+    func reloadSidecar() { if let s = song { let t = clock.pos; open(path: s.audioPath, record: false); DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.seek(t) } } }
 
     // ------------------------------------------------------------ commands (DistributedNotification) and the state file
     // play | pause | seek:<s> | open:<path> | loop:<section index from 1> | loop:off | drone:on|off | style:ROOT+5TH|TRIAD|PAD
@@ -164,6 +173,8 @@ final class AppModel: ObservableObject {
         case "songs": showSongs = v != "off"
         case "verdict": saveVerdict(v)
         case "cue": addCue()
+        case "history": if v == "off" { HistoryWindow.shared.window?.orderOut(nil) } else { HistoryWindow.shared.show() }
+        case "preview": previewToggle((v as NSString).expandingTildeInPath)
         default: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.writeState() }
@@ -178,7 +189,7 @@ final class AppModel: ObservableObject {
             "key_heard_camelot": checkKey?.camelot ?? "", "tab": tab, "wave": waveMode, "zoom_s": zoomSpan,
             "sections_djay": song?.sections.count ?? 0, "waveform": song?.waveSource ?? "", "sidecar": song?.sidecarPath ?? NSNull(),
             "mirror": mirror.status, "mirror_permitted": mirror.permitted, "has_load": hasLoad, "djay_busy": djayBusy,
-            "verdict": song.flatMap { store.notes[$0.audioPath]?.verdict?.verdict } ?? NSNull(), "user_cues": userCues.count,
+            "verdict": song.flatMap { store.notes[$0.audioPath]?.verdict?.verdict } ?? NSNull(), "user_cues": userCues.count, "player_path": playerPath ?? NSNull(), "history": HistoryStore.shared.entries.count,
         ]
         if let d = try? JSONSerialization.data(withJSONObject: st, options: [.prettyPrinted, .sortedKeys]) {
             try? d.write(to: store.file.deletingLastPathComponent().appendingPathComponent("state.json"), options: .atomic)
@@ -188,29 +199,64 @@ final class AppModel: ObservableObject {
     // ------------------------------------------------------------ transport
     func tick() {
         let p = player.position
-        if abs(p - clock.pos) > 0.0005 { clock.pos = p }
+        if mainInPlayer {
+            if abs(p - clock.pos) > 0.0005 { clock.pos = p }
+        } else if playerPath != nil {
+            if abs(p - previewClock.pos) > 0.0005 { previewClock.pos = p }
+        }
         if player.playing {
-            if loopOn, let a = regionA, let b = regionB, b > a, p >= b - 0.005 { player.play(from: a) }
-            else if p >= duration - 0.02, duration > 0 { pause(); player.seek(0); clock.pos = 0 }
+            if mainInPlayer, loopOn, let a = regionA, let b = regionB, b > a, p >= b - 0.005 { player.play(from: a) }
+            else if p >= player.duration - 0.02, player.duration > 0 { player.pause(); player.seek(0); if mainInPlayer { clock.pos = 0 } else { previewClock.pos = 0 } }
         }
         if playing != player.playing { playing = player.playing }
     }
 
-    func togglePlay() { player.playing ? pause() : play() }
+    /// the main song back into the player (a History row was playing), at the main deck's place
+    func ensureMain() {
+        guard let s = song, !mainInPlayer else { return }
+        player.stop()
+        do { try player.load(URL(fileURLWithPath: s.audioPath)); playerPath = s.audioPath } catch { log("cannot play: \(error.localizedDescription)", "ERROR"); return }
+        player.seek(mainPausedAt)
+    }
+
+    func togglePlay() { (player.playing && mainInPlayer) ? pause() : play() }
     func play() {
         guard song != nil else { return }
+        ensureMain()
         if loopOn, let a = regionA, let b = regionB, (clock.pos < a || clock.pos >= b) { player.play(from: a) } else { player.play() }
         playing = true
         applyDrone()
     }
-    func pause() { player.pause(); playing = false }
-    func seek(_ t: Double) { player.seek(max(0, min(duration, t))); clock.pos = player.position }
+    func pause() { player.pause(); playing = false; if mainInPlayer { mainPausedAt = player.position } }
+    func seek(_ t: Double) {
+        let v = max(0, min(duration, t))
+        if mainInPlayer { player.seek(v); clock.pos = player.position } else { mainPausedAt = v; clock.pos = v }
+    }
+
+    // ------------------------------------------------------------ History rows: the same ONE player
+    func previewToggle(_ path: String) {
+        if playerPath == path, player.playing { player.pause(); playing = false; return }
+        if playerPath == path { player.play(); playing = true; return }
+        if mainInPlayer { mainPausedAt = player.position }
+        player.stop()
+        droneOn = false
+        do { try player.load(URL(fileURLWithPath: path)); playerPath = path } catch { log("cannot play: \(error.localizedDescription)", "ERROR"); return }
+        previewClock.pos = 0
+        player.play(from: 0); playing = true
+        log("history: playing \((path as NSString).lastPathComponent)", "MARKO")
+    }
+
+    func previewSeek(_ path: String, _ t: Double) {
+        if playerPath != path { previewToggle(path) }
+        player.seek(t); previewClock.pos = t
+    }
 
     /// a click on a section: loop it (again on the same section = loop off)
     func loopSection(_ s: Sec) {
         if loopOn, regionA == s.start, regionB == s.end { loopOn = false; log("loop off", "MARKO"); return }
         regionA = s.start; regionB = s.end; loopOn = true
         log(String(format: "loop %@ %@ – %@", s.name, mmss(s.start), mmss(s.end)), "MARKO")
+        ensureMain()
         player.play(from: s.start); playing = true; applyDrone()
     }
 

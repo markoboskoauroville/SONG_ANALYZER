@@ -66,6 +66,7 @@ struct TopBar: View {
             Text("v\(VERSION)").font(mono(11)).foregroundColor(C.dim)
             BenchButton(label: "OPEN", color: C.accent) { m.openPanel() }
             BenchButton(label: "SONGS", on: m.showSongs, color: C.accent) { m.showSongs.toggle() }
+            BenchButton(label: "HISTORY", color: C.accent) { HistoryWindow.shared.toggle() }.help("History ⌘Y: every song opened, as decks")
             Spacer(minLength: 8)
             ForEach(["DESK", "COMPARE", "VERDICTS"], id: \.self) { t in
                 BenchButton(label: t, on: m.tab == t, color: C.accent) { m.tab = t }
@@ -232,7 +233,7 @@ struct TransportRow: View {
     var body: some View {
         FlowRows(hSpacing: 12, vSpacing: 6) {
             Button { m.togglePlay() } label: {
-                Image(systemName: m.playing ? "pause.fill" : "play.fill").font(.system(size: 24)).foregroundColor(.white)
+                Image(systemName: m.playing && m.mainInPlayer ? "pause.fill" : "play.fill").font(.system(size: 24)).foregroundColor(.white)
                     .frame(width: 92, height: 44)
                     .background(RoundedRectangle(cornerRadius: 6).fill(DJ.deck2))
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(m.playing ? C.green : DJ.line, lineWidth: 1.5))
