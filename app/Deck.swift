@@ -34,7 +34,8 @@ enum DJ {
     /// own screen (sidecar) wins
     static func base(_ s: Sec) -> Color {
         let pal = PaletteStore.shared
-        if pal.active.useDjayColours, let c = s.colour, let col = Color(hexString: c), hue(of: c) != nil { return col }
+        // djay's chip colour is the dark one; its hue, bright, is the waveform's (as in v1-v6)
+        if pal.active.useDjayColours, let c = s.colour, let h = hue(of: c) { return Color(hue: h, saturation: 0.72, brightness: 0.92) }
         return pal.colour(kind: SecKind.of(s.name))
     }
     static func sectionHue(_ s: Sec) -> (Double, Double) { let (h, sat, _) = base(s).hsb; return (h, sat) }

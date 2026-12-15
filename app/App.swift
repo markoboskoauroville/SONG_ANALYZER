@@ -7,7 +7,7 @@
 import AppKit
 import SwiftUI
 
-let VERSION = 7
+let VERSION = 8
 let APP_NAME = "SongAnalyzer (Mantra)"
 
 @main
