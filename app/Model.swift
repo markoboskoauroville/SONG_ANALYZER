@@ -1,0 +1,227 @@
+// The app's one model: the song, the player, the KEY CHECK, the log, the song list, the verdicts and cues.
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// the playhead, apart from the model so only the drawings redraw 30 times a second
+final class Clock: ObservableObject {
+    @Published var pos: Double = 0
+}
+
+struct LogLine: Identifiable {
+    let id = UUID()
+    let time: String
+    let source: String         // APP, MARKO, DJAY, ERROR
+    let text: String
+}
+
+final class AppModel: ObservableObject {
+    static let shared = AppModel()
+    static let openNotification = Notification.Name("community.auroville.songanalyzer.open")
+
+    weak var window: NSWindow?
+    let player = Player()
+    let mirror = DjayMirror()
+    let clock = Clock()
+    let store = NoteStore()
+
+    @Published var song: SongData?
+    @Published var loading = false
+    @Published var tab: String = UserDefaults.standard.string(forKey: "tab") ?? "DESK" { didSet { UserDefaults.standard.set(tab, forKey: "tab") } }
+    @Published var showSongs = UserDefaults.standard.bool(forKey: "showSongs") { didSet { UserDefaults.standard.set(showSongs, forKey: "showSongs") } }
+    @Published var folders: [SongFolder] = []
+    @Published var filter = ""
+    @Published var lines: [LogLine] = []
+    @Published var playing = false
+    @Published var loopOn = false
+    @Published var regionA: Double?
+    @Published var regionB: Double?
+    @Published var zoomSpan: Double = UserDefaults.standard.object(forKey: "zoomSpan") as? Double ?? 16 {
+        didSet { UserDefaults.standard.set(zoomSpan, forKey: "zoomSpan") }
+    }
+    /// SECTION = djay's look (the waveform in the section's colour, three bands as three tones); 3-BAND = low/mid/high colours
+    @Published var waveMode: String = UserDefaults.standard.string(forKey: "waveMode") ?? "SECTION" {
+        didSet { UserDefaults.standard.set(waveMode, forKey: "waveMode") }
+    }
+    @Published var djayBusy = false
+    @Published var hasLoad = false
+
+    // KEY CHECK
+    @Published var droneOn = false { didSet { applyDrone(); if droneOn != oldValue { log("KEY CHECK \(droneOn ? "on" : "off") · \(checkKey?.name ?? "no key")", "MARKO") } } }
+    @Published var droneVol: Double = UserDefaults.standard.object(forKey: "droneVol") as? Double ?? 0.35 {
+        didSet { UserDefaults.standard.set(droneVol, forKey: "droneVol"); applyDrone() }
+    }
+    @Published var droneStyle: String = UserDefaults.standard.string(forKey: "droneStyle") ?? "TRIAD" {
+        didSet { UserDefaults.standard.set(droneStyle, forKey: "droneStyle"); applyDrone() }
+    }
+    @Published var keyShift = 0 { didSet { applyDrone() } }
+    @Published var relative = false { didSet { applyDrone() } }
+    @Published var songVol: Double = UserDefaults.standard.object(forKey: "songVol") as? Double ?? 0.8 {
+        didSet { UserDefaults.standard.set(songVol, forKey: "songVol"); player.songVolume = Float(songVol) }
+    }
+
+    private var timer: Timer?
+
+    var detectedKey: MKey? { song?.key }
+    var checkKey: MKey? {
+        guard var k = detectedKey else { return nil }
+        k = k.shifted(keyShift)
+        return relative ? k.relative : k
+    }
+    var duration: Double { max(song?.duration ?? 0, player.duration) }
+
+    // ------------------------------------------------------------ start
+    func start(initial: String?) {
+        player.songVolume = Float(songVol)
+        mirror.start()
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(timer!, forMode: .common)
+        Djayan.probe { [weak self] in self?.hasLoad = Djayan.hasLoad }
+        rescan()
+        log("\(APP_NAME) v\(VERSION) · djay Pro on the left, ours on the right")
+        let last = initial ?? UserDefaults.standard.string(forKey: "lastSong")
+        if let p = last, FileManager.default.fileExists(atPath: p) { open(path: p) }
+    }
+
+    func rescan() {
+        DispatchQueue.global(qos: .utility).async {
+            let f = SongLibrary.scan()
+            DispatchQueue.main.async { self.folders = f }
+        }
+    }
+
+    func log(_ text: String, _ source: String = "APP") {
+        let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
+        lines.append(LogLine(time: f.string(from: Date()), source: source, text: text))
+        if lines.count > 1500 { lines.removeFirst(lines.count - 1500) }
+    }
+
+    // ------------------------------------------------------------ open
+    func openPanel() {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.audio, .mpeg4Audio, .mp3, .wav, .aiff]
+        p.allowsMultipleSelection = false
+        p.directoryURL = URL(fileURLWithPath: SongLibrary.root)
+        p.message = "Open a song (its .analysis.json sidecar is read when it is there)"
+        if p.runModal() == .OK, let u = p.url { open(path: u.path) }
+    }
+
+    func open(path: String) {
+        var p = path
+        if p.hasSuffix(".analysis.json") { p = String(p.dropLast(".analysis.json".count)) }
+        guard FileManager.default.fileExists(atPath: p) else { log("not found: \(p)", "ERROR"); return }
+        pause()
+        loading = true
+        loopOn = false; regionA = nil; regionB = nil; keyShift = 0; relative = false
+        log("open \((p as NSString).lastPathComponent)", "MARKO")
+        DispatchQueue.global(qos: .userInitiated).async {
+            let s = SongData(audio: p)
+            if s.count == 0 { s.computeWaveformIfMissing() }
+            DispatchQueue.main.async {
+                do { try self.player.load(URL(fileURLWithPath: p)) } catch { self.log("cannot play: \(error.localizedDescription)", "ERROR") }
+                if s.duration <= 0 { s.duration = self.player.duration }
+                self.song = s
+                self.loading = false
+                self.clock.pos = 0
+                UserDefaults.standard.set(p, forKey: "lastSong")
+                let k = s.key.map { "\($0.camelot) \($0.name)" } ?? "no key"
+                self.log("\(s.title) · \(s.bpm.map { String(format: "%.1f BPM", $0) } ?? "no BPM") · \(k) · sections \(s.sections.count) (djay) · waveform \(s.waveSource)" + (s.hasSidecar ? "" : " · NO SIDECAR: SEND TO DJAY makes one"))
+                self.applyDrone()
+            }
+        }
+    }
+
+    func reloadSidecar() { if let s = song { let t = clock.pos; open(path: s.audioPath); DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.seek(t) } } }
+
+    // ------------------------------------------------------------ transport
+    func tick() {
+        let p = player.position
+        if abs(p - clock.pos) > 0.0005 { clock.pos = p }
+        if player.playing {
+            if loopOn, let a = regionA, let b = regionB, b > a, p >= b - 0.005 { player.play(from: a) }
+            else if p >= duration - 0.02, duration > 0 { pause(); player.seek(0); clock.pos = 0 }
+        }
+        if playing != player.playing { playing = player.playing }
+    }
+
+    func togglePlay() { player.playing ? pause() : play() }
+    func play() {
+        guard song != nil else { return }
+        if loopOn, let a = regionA, let b = regionB, (clock.pos < a || clock.pos >= b) { player.play(from: a) } else { player.play() }
+        playing = true
+        applyDrone()
+    }
+    func pause() { player.pause(); playing = false }
+    func seek(_ t: Double) { player.seek(max(0, min(duration, t))); clock.pos = player.position }
+
+    /// a click on a section: loop it (again on the same section = loop off)
+    func loopSection(_ s: Sec) {
+        if loopOn, regionA == s.start, regionB == s.end { loopOn = false; log("loop off", "MARKO"); return }
+        regionA = s.start; regionB = s.end; loopOn = true
+        log(String(format: "loop %@ %@ – %@", s.name, mmss(s.start), mmss(s.end)), "MARKO")
+        player.play(from: s.start); playing = true; applyDrone()
+    }
+
+    func stepSection(_ d: Int) {
+        guard let s = song, !s.sections.isEmpty else { return }
+        let i = s.sectionAt(clock.pos)?.0 ?? 0
+        let j = max(0, min(s.sections.count - 1, i + d))
+        seek(s.sections[j].start)
+    }
+
+    // ------------------------------------------------------------ KEY CHECK
+    func applyDrone() {
+        player.setDrone(key: checkKey, style: droneStyle, volume: droneVol, on: droneOn)
+    }
+
+    func keyLabel(_ k: MKey?) -> String { k.map { "\($0.camelot) · \($0.name)" } ?? "no key" }
+
+    func saveVerdict(_ v: String) {
+        guard let s = song, let det = detectedKey else { return }
+        let ck = checkKey
+        let wrong = v == "wrong"
+        let src = s.djay?.key != nil ? "djay" : "ours"
+        let verdict = Verdict(verdict: v, shouldBe: wrong ? ck?.name : nil, shouldBeCamelot: wrong ? ck?.camelot : nil,
+                              detected: "\(det.name) (\(det.camelot), \(src))", note: store.note(s.audioPath, title: s.title).verdict?.note ?? "",
+                              date: NoteStore.now())
+        store.setVerdict(s.audioPath, title: s.title, verdict)
+        log(wrong ? "verdict: key WRONG, should be \(ck?.name ?? "?") (\(ck?.camelot ?? ""))" : "verdict: key \(v.uppercased())", "MARKO")
+        objectWillChange.send()
+    }
+
+    // ------------------------------------------------------------ cues (Marko's own)
+    var userCues: [UserCue] { song.map { store.note($0.audioPath, title: $0.title).cues } ?? [] }
+    func setCues(_ c: [UserCue]) { guard let s = song else { return }; store.setCues(s.audioPath, title: s.title, c); objectWillChange.send() }
+    func addCue() {
+        var c = userCues
+        c.append(UserCue(id: UUID(), t: clock.pos, name: "Cue \(c.count + 1)"))
+        setCues(c); log("cue added at \(mmss(clock.pos))", "MARKO")
+    }
+
+    // ------------------------------------------------------------ djay
+    func sendToDjay() {
+        guard let s = song, !djayBusy else { return }
+        djayBusy = true
+        log("djayan analyze --send --djay-sections: \(s.title) (djayan holds the djay lease)", "DJAY")
+        Djayan.run(["analyze", s.audioPath, "--send", "--djay-sections"], onLine: { [weak self] l in self?.log(l, "DJAY") },
+                   onEnd: { [weak self] code in
+            self?.djayBusy = false
+            self?.log("djayan finished (exit \(code))", code == 0 ? "DJAY" : "ERROR")
+            if code == 0 { self?.reloadSidecar() }
+        })
+    }
+
+    func loadOnDeck() {
+        guard let s = song, !djayBusy, hasLoad else { return }
+        djayBusy = true
+        log("djayan load: \(s.title) on Deck 1", "DJAY")
+        Djayan.run(["load", s.audioPath], onLine: { [weak self] l in self?.log(l, "DJAY") },
+                   onEnd: { [weak self] code in self?.djayBusy = false; self?.log("djayan load finished (exit \(code))", code == 0 ? "DJAY" : "ERROR") })
+    }
+}
+
+func mmss(_ t: Double?) -> String {
+    guard let t, t.isFinite else { return "–" }
+    let m = Int(t) / 60, s = t - Double(m * 60)
+    return String(format: "%d:%05.2f", m, s)
+}
