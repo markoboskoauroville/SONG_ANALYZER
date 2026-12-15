@@ -66,6 +66,7 @@ struct TopBar: View {
             Text("v\(VERSION)").font(mono(11)).foregroundColor(C.dim)
             BenchButton(label: "OPEN", color: C.accent) { m.openPanel() }
             BenchButton(label: "SONGS", on: m.showSongs, color: C.accent) { m.showSongs.toggle() }
+            BenchButton(label: "COLOURS", color: C.accent) { PaletteWindow.shared.toggle() }.help("Section colours: presets, a colour per section kind, the (beats) before the name")
             BenchButton(label: "LIBRARY", color: C.accent) { HistoryWindow.shared.toggle() }.help("Library and History ⌘Y: every song opened, the attached folders, as decks or a table")
             Spacer(minLength: 8)
             ForEach(["DESK", "COMPARE", "VERDICTS"], id: \.self) { t in
@@ -232,6 +233,7 @@ struct OursPanel: View {
 struct TransportRow: View {
     @ObservedObject var m: AppModel
     @ObservedObject var clock: Clock
+    @ObservedObject var beta = BetaSettings.shared
     var body: some View {
         FlowRows(hSpacing: 12, vSpacing: 6) {
             Button { m.togglePlay() } label: {
@@ -247,9 +249,13 @@ struct TransportRow: View {
                     m.setLoop(!m.loopOn)
                 }
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(mmss(clock.pos)) / \(mmss(m.duration))").font(mono(13, .semibold)).foregroundColor(C.text)
-                Text(barLine()).font(mono(11)).foregroundColor(C.dim)
+            if beta.torn {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(mmss(clock.pos)) / \(mmss(m.duration))").font(mono(13, .semibold)).foregroundColor(C.text)
+                    Text(barLine()).font(mono(11)).foregroundColor(C.dim)
+                }
+            } else {
+                BetaDisplay(m: m)       // v7: the Betacam-style display (torn off: a floating window)
             }
             HStack(spacing: 4) {
                 Text("ZOOM").font(mono(10, .bold)).foregroundColor(C.dim)

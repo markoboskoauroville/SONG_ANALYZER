@@ -30,28 +30,23 @@ enum DJ {
         return sat < 0.12 ? nil : Double(h)
     }
 
-    /// a section's hue (0...1): from the colour djayan read off djay's screen, else djay's colour for that name
-    static func sectionHue(_ s: Sec) -> (Double, Double) {          // (hue, saturation)
-        if let c = s.colour, let h = hue(of: c) { return (h, 0.72) }
-        switch s.name.lowercased() {
-        case "intro", "in", "outro", "out": return (212.0 / 360, 0.80)
-        case "chorus": return (346.0 / 360, 0.70)
-        case "verse": return (160.0 / 360, 0.85)
-        case "pre-chorus", "post-chorus", "pre", "post": return (32.0 / 360, 0.75)
-        case "instrumental", "inst": return (186.0 / 360, 0.80)
-        case "bridge": return (275.0 / 360, 0.50)
-        case "drop", "groove": return (254.0 / 360, 0.68)
-        case "buildup": return (52.0 / 360, 0.75)
-        case "break", "breakdown": return (46.0 / 360, 0.40)
-        default: return (0, 0)
-        }
+    /// a section's colour (v7): the active SECTION COLOURS preset for its kind; with "djay 6" the colour djayan read off djay's
+    /// own screen (sidecar) wins
+    static func base(_ s: Sec) -> Color {
+        let pal = PaletteStore.shared
+        if pal.active.useDjayColours, let c = s.colour, let col = Color(hexString: c), hue(of: c) != nil { return col }
+        return pal.colour(kind: SecKind.of(s.name))
     }
-    static func bright(_ s: Sec) -> Color { let (h, sat) = sectionHue(s); return Color(hue: h, saturation: sat, brightness: sat == 0 ? 0.55 : 0.92) }
+    static func sectionHue(_ s: Sec) -> (Double, Double) { let (h, sat, _) = base(s).hsb; return (h, sat) }
+    static func bright(_ s: Sec) -> Color { base(s) }
     static func chipBg(_ s: Sec) -> Color {
-        if let c = s.colour, let v = UInt32(c.trimmingCharacters(in: CharacterSet(charactersIn: "# ")), radix: 16) { return hex(v) }
-        let (h, sat) = sectionHue(s); return Color(hue: h, saturation: sat * 0.7, brightness: 0.2)
+        if PaletteStore.shared.active.useDjayColours, let c = s.colour, let v = UInt32(c.trimmingCharacters(in: CharacterSet(charactersIn: "# ")), radix: 16) { return hex(v) }
+        return dark(base(s))
     }
-    static func chipText(_ s: Sec) -> Color { let (h, sat) = sectionHue(s); return Color(hue: h, saturation: sat * 0.75, brightness: sat == 0 ? 0.7 : 1.0) }
+    static func chipText(_ s: Sec) -> Color { light(base(s)) }
+    static func dark(_ c: Color) -> Color { let (h, sat, b) = c.hsb; return Color(hue: h, saturation: min(1, sat * 0.8), brightness: max(0.12, b * 0.24)) }
+    static func light(_ c: Color) -> Color { let (h, sat, _) = c.hsb; return Color(hue: h, saturation: sat * 0.7, brightness: sat < 0.08 ? 0.82 : 1.0) }
+    static func textOn(_ c: Color) -> Color { light(c) }
     /// the key in the colour of its number on the Camelot wheel, as djay prints it (Mixed In Key's wheel: 4B yellow, 8B magenta)
     static let camelotHue: [Double] = [0, 170, 125, 85, 46, 28, 10, 345, 310, 280, 250, 220, 195]
     static func keyColour(_ k: MKey?) -> Color {
@@ -198,7 +193,7 @@ struct ZoomLane: View {
             for d in s.downbeats where d >= sc.start - 0.05 && d < sc.end && d >= t0 && d <= t0 + span {
                 ctx.fill(Path(CGRect(x: x(d), y: 3, width: 1.5, height: 6)), with: .color(DJ.bright(sc)))
             }
-            let label = sc.label.isEmpty ? sc.name : sc.name
+            let label = SecLabel.text(s, sc)
             let txt = ctx.resolve(Text(label).font(.system(size: 13, weight: .medium)).foregroundColor(DJ.chipText(sc)))
             let ts = txt.measure(in: CGSize(width: 300, height: 30))
             let cx = a + 14
@@ -377,7 +372,7 @@ struct Overview: View {
             if let sr = m.selRange, let k = s.sections.firstIndex(where: { $0.start == sc.start }), sr.contains(k) {
                 ctx.stroke(Path(roundedRect: r, cornerRadius: 3), with: .color(.white), lineWidth: 1.5)
             }
-            let label = sc.label.isEmpty ? "\(s.bars(sc))" : sc.label
+            let label = SecLabel.fit(s, sc, width: r.width, size: 15)
             var c2 = ctx; c2.clip(to: Path(r))
             c2.draw(Text(label).font(.system(size: 15, weight: .regular)).foregroundColor(DJ.chipText(sc)), at: CGPoint(x: r.midX, y: r.midY))
         }
@@ -501,7 +496,7 @@ struct SectionBar: View {
             let on = sel?.contains(i) == true
             ctx.fill(Path(roundedRect: r, cornerRadius: 4), with: .color(on ? DJ.bright(sc).opacity(0.85) : DJ.chipBg(sc)))
             if on { ctx.stroke(Path(roundedRect: r, cornerRadius: 4), with: .color(m.loopOn ? DJ.bar : .white), lineWidth: 2) }
-            let label = sc.label.isEmpty ? "\(s.bars(sc))" : sc.label
+            let label = SecLabel.fit(s, sc, width: r.width, size: 13)
             var c2 = ctx; c2.clip(to: Path(r))
             c2.draw(Text(label).font(.system(size: 13, weight: on ? .bold : .regular)).foregroundColor(on ? .black : DJ.chipText(sc)),
                     at: CGPoint(x: r.midX, y: r.midY))

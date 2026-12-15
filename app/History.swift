@@ -382,7 +382,7 @@ struct RowOverview: View {
             guard b - a > 2 else { continue }
             let r = CGRect(x: a, y: h - chipH, width: b - a, height: chipH)
             ctx.fill(Path(roundedRect: r, cornerRadius: 3), with: .color(DJ.chipBg(s)))
-            let label = s.label.isEmpty ? "\(k < w.bars.count ? w.bars[k] : 0)" : s.label
+            let label = SecLabel.fitRow(s, bars: k < w.bars.count ? w.bars[k] : 0, width: r.width, size: 12)
             var c2 = ctx; c2.clip(to: Path(r))
             c2.draw(Text(label).font(.system(size: 12)).foregroundColor(DJ.chipText(s)), at: CGPoint(x: r.midX, y: r.midY))
         }

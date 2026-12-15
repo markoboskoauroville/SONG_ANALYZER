@@ -175,12 +175,24 @@ final class AppModel: ObservableObject {
         case "jumpmode": jumpMode = v
         case "songvol": songVol = Double(v) ?? songVol
         case "snaptest": runSnapTest()
+        case "skin": if let k = SkinID(rawValue: v.uppercased()) { SkinStore.shared.id = k }
+        case "preset": PaletteStore.shared.select(name: v)
+        case "length": PaletteStore.shared.lengthUnit = v; PaletteStore.shared.save()
+        case "colours": if v == "close" { PaletteWindow.shared.window?.close() } else { PaletteWindow.shared.show() }
+        case "display":
+            switch v.lowercased() {
+            case "tear": BetaWindow.shared.show()
+            case "dock": BetaWindow.shared.window?.close()
+            default: BetaSettings.shared.mode = v.uppercased()
+            }
+        case "fps": if let f = Int(v), [24, 25, 30].contains(f) { BetaSettings.shared.fps = f }
+        case "betascale": if let d = Double(v) { BetaSettings.shared.scale = max(0.6, min(3, d)) }
         case "drone": droneOn = v != "off"
         case "style": droneStyle = v
         case "vol": droneVol = Double(v) ?? droneVol
         case "shift": keyShift = Int(v) ?? 0
         case "rel": relative = v == "on"
-        case "tab": tab = v
+        case "tab": tab = v.uppercased()
         case "wave": waveMode = v
         case "zoom": zoomSpan = max(3, min(120, Double(v) ?? zoomSpan))
         case "crop": mirror.crop = v
@@ -245,7 +257,10 @@ final class AppModel: ObservableObject {
             "sections_djay": song?.sections.count ?? 0, "waveform": song?.waveSource ?? "", "sidecar": song?.sidecarPath ?? NSNull(),
             "mirror": mirror.status, "mirror_permitted": mirror.permitted, "has_load": hasLoad, "djay_busy": djayBusy,
             "verdict": song.flatMap { store.notes[$0.audioPath]?.verdict?.verdict } ?? NSNull(), "user_cues": userCues.count, "player_path": playerPath ?? NSNull(), "snap": snapLevel, "jump": jumpMode, "grid": song?.gridSource ?? "",
-            "sel": [selA ?? -1, selB ?? -1], "snaptest": snapTest, "loop_test": loopReport(), "history": HistoryStore.shared.entries.count, "queue": queue.count, "queue_index": queueIndex, "lib_source": LibraryModel.shared.source, "lib_rows": LibraryModel.shared.all.count, "lib_view": LibraryModel.shared.view,
+            "sel": [selA ?? -1, selB ?? -1], "skin": SkinStore.shared.id.rawValue, "palette": PaletteStore.shared.active.name,
+            "palettes": PaletteStore.shared.presets.map { $0.name }, "length_unit": PaletteStore.shared.lengthUnit,
+            "display": ["mode": BetaSettings.shared.mode, "fps": BetaSettings.shared.fps, "scale": BetaSettings.shared.scale, "torn": BetaSettings.shared.torn,
+                        "reading": { let r = BetaReading.at(player.position, m: self, fps: BetaSettings.shared.fps, mode: BetaSettings.shared.mode); return "\(r.label) \(r.big) \(r.small)" }()], "snaptest": snapTest, "loop_test": loopReport(), "history": HistoryStore.shared.entries.count, "queue": queue.count, "queue_index": queueIndex, "lib_source": LibraryModel.shared.source, "lib_rows": LibraryModel.shared.all.count, "lib_view": LibraryModel.shared.view,
         ]
         if let d = try? JSONSerialization.data(withJSONObject: st, options: [.prettyPrinted, .sortedKeys]) {
             try? d.write(to: store.file.deletingLastPathComponent().appendingPathComponent("state.json"), options: .atomic)

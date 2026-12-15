@@ -7,7 +7,7 @@
 import AppKit
 import SwiftUI
 
-let VERSION = 6
+let VERSION = 7
 let APP_NAME = "SongAnalyzer (Mantra)"
 
 @main
@@ -102,6 +102,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         open.target = self; fileMenu.addItem(open)
         let snap = NSMenuItem(title: "Snap to Grid on / off", action: #selector(toggleSnap), keyEquivalent: "4")
         snap.target = self; fileMenu.addItem(snap)
+        let colours = NSMenuItem(title: "Section Colours…", action: #selector(showColours), keyEquivalent: "k")
+        colours.target = self; fileMenu.addItem(colours)
+        let disp = NSMenuItem(title: "Tear Off the Display", action: #selector(tearDisplay), keyEquivalent: "d")
+        disp.target = self; fileMenu.addItem(disp)
         let hist = NSMenuItem(title: "Library and History", action: #selector(showHistory), keyEquivalent: "y")
         hist.target = self; fileMenu.addItem(hist)
         fileItem.submenu = fileMenu
@@ -117,6 +121,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func openSong() { model.openPanel() }
     @objc func toggleSnap() { model.toggleSnap() }
+    @objc func showColours() { PaletteWindow.shared.toggle() }
+    @objc func tearDisplay() { BetaWindow.shared.toggle() }
     @objc func showHistory() { HistoryWindow.shared.toggle() }
     @objc func checkUpdates() { Updater.checkAtStart(delay: 0, manual: true) }
 
